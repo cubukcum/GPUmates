@@ -59,7 +59,10 @@ function AccessKeys({ control }: { control: Control }) {
 export function Settings({ control }: { control: Control }) {
   const { run, status: { settings }, pending, problem } = control;
   const [draft, update] = useState<null | { contextSize: string; tensorSplit: string; autoStartDashboard: boolean; autoStartRouter: boolean }>(null);
-  const values = draft ?? { ...settings, contextSize: String(settings.contextSize), tensorSplit: settings.tensorSplit ?? "" };
+  const values = draft ?? {
+    contextSize: String(settings.contextSize), tensorSplit: settings.tensorSplit ?? "",
+    autoStartRouter: settings.autoStartRouter, autoStartDashboard: settings.autoStartDashboard,
+  };
   const save = async (event: FormEvent) => {
     event.preventDefault();
     if (await run("Saving settings", () => post("settings/save", { ...values, contextSize: Number(values.contextSize) }))) update(null);
@@ -88,6 +91,11 @@ export function Settings({ control }: { control: Control }) {
           <button type="button" onClick={() => update(null)}>Cancel</button></div>}
       </fieldset>
     </form>
+    <section className="panel padded stack">
+      <h2>Network ports</h2>
+      <p>Chat {settings.routerPort} · Dashboard {settings.dashboardPort} · Control Center {settings.controlPort}</p>
+      <small>Run GPUmates Setup to change these ports. Worker RPC uses port {settings.rpcPort}.</small>
+    </section>
     <section className="panel padded row between">
       <div><h2>Control Center</h2><small>Shutting down leaves running services active.</small></div>
       <button className="danger" disabled={Boolean(pending || problem)} onClick={control.shutdown}>Shut down Control Center</button>
@@ -96,7 +104,7 @@ export function Settings({ control }: { control: Control }) {
 }
 
 export function Sharing({ control }: { control: Control }) {
-  const { run, pending, problem, status: { coordinator, workers, sharing, setup, services } } = control;
+  const { run, pending, problem, status: { coordinator, workers, sharing, setup, services, settings } } = control;
   const [draft, update] = useState<Access | null>(null);
   const [address, changeAddress] = useState("");
   const [added, setAdded] = useState<string[]>([]);
@@ -118,7 +126,8 @@ export function Sharing({ control }: { control: Control }) {
   const restart = services.router.running && sharing.enabled !== values.enabled;
   const apply = async () => {
     if (restart && !window.confirm("Changing chat mode restarts the router with its saved selection and interrupts inference. Continue?")) return;
-    if (await run("Applying sharing", () => post("sharing/apply", values))) reset();
+    const { enabled, chatClientIps, dashboardClientIps } = values;
+    if (await run("Applying sharing", () => post("sharing/apply", { enabled, chatClientIps, dashboardClientIps }))) reset();
   };
   return <div className="narrow stack">
     <div className="pageTitle"><h1>Sharing</h1><p>Choose which PCs can open chat or the read-only dashboard on your trusted LAN.</p></div>
@@ -127,7 +136,7 @@ export function Sharing({ control }: { control: Control }) {
         <label className="check"><input type="checkbox" checked={values.enabled} onChange={(event) => update({ ...values, enabled: event.target.checked })} />Enable LAN chat</label>
         <p>Dashboard access works independently. Each viewer also needs the matching key.</p>
         <table className="access" aria-label="LAN permissions">
-          <thead><tr><th scope="col">Client</th><th scope="col">Chat<small>8080</small></th><th scope="col">Dashboard<small>8090</small></th></tr></thead>
+          <thead><tr><th scope="col">Client</th><th scope="col">Chat<small>{settings.routerPort}</small></th><th scope="col">Dashboard<small>{settings.dashboardPort}</small></th></tr></thead>
           <tbody>{clients.map((ip) => <tr key={ip}>
             <th scope="row">{workers.find((w) => w.ip === ip)?.name ?? "Client PC"}<code>{ip}</code></th>
             <td><input aria-label={`Chat for ${ip}`} type="checkbox" disabled={!values.enabled} checked={values.chatClientIps.includes(ip)} onChange={() => toggle("chatClientIps", ip)} /></td>
@@ -142,7 +151,8 @@ export function Sharing({ control }: { control: Control }) {
         <small>Check the services to allow. Uncheck both to revoke access. Apply the full list and approve the Windows Firewall prompt.</small>
         {restart && <p className="callout">Changing chat mode restarts the router with the saved devices.</p>}
         {!setup.complete && <p className="callout">Save your access keys in Settings first.</p>}
-        <div className="row"><button className="primary" type="button" disabled={!draft || Boolean(problem) || !setup.complete} onClick={apply}>Apply sharing &amp; firewall</button>
+        {sharing.firewallUpdateRequired && <p role="status" className="callout">The ports changed. Apply sharing to update Windows Firewall for these clients.</p>}
+        <div className="row"><button className="primary" type="button" disabled={(!draft && !sharing.firewallUpdateRequired) || Boolean(problem) || !setup.complete} onClick={apply}>Apply sharing &amp; firewall</button>
           {(draft || added.length > 0) && <button type="button" onClick={reset}>Cancel</button>}</div>
       </fieldset>
     </section>

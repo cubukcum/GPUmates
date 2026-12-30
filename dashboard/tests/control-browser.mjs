@@ -14,13 +14,13 @@ const state = {
   ],
   services: {
     router: { running: false, mode: "local", workerIps: null, url: null },
-    dashboard: { running: true, url: "http://192.168.1.10:8090" },
+    dashboard: { running: true, url: "http://192.168.1.10:18090" },
   },
   setup: { complete: true }, sharing: { enabled: false, chatClientIps: [], dashboardClientIps: ["192.168.1.11"] },
-  settings: { autoStartDashboard: true, contextSize: 8192, autoStartRouter: false },
+  settings: { autoStartDashboard: true, contextSize: 8192, autoStartRouter: false, routerPort: 18080, dashboardPort: 18090, controlPort: 18091, rpcPort: 50052 },
   models: [{ id: "studio-12b", path: "D:/Models/studio.gguf", sizeBytes: 12345678900, exists: true }],
 };
-const url = "http://127.0.0.1:8091/";
+const url = "http://127.0.0.1:18091/";
 const token = "test-browser-token";
 
 async function main() {
@@ -55,10 +55,13 @@ async function main() {
         case "api/v1/router/start":
           assert.ok(body.workerIps.every((ip) => state.workers.some((w) => w.ip === ip && w.rpcOnline)));
           state.workers.forEach((w) => w.selected = body.workerIps.includes(w.ip));
-          Object.assign(router, { running: true, workerIps: body.workerIps, url: "http://127.0.0.1:8080" });
+          Object.assign(router, { running: true, workerIps: body.workerIps, url: "http://127.0.0.1:18080" });
           break;
         case "api/v1/router/stop": Object.assign(router, { running: false, workerIps: null, url: null }); break;
-        case "api/v1/sharing/apply": state.sharing = body; break;
+        case "api/v1/sharing/apply":
+          assert.deepEqual(Object.keys(body).sort(), ["chatClientIps", "dashboardClientIps", "enabled"]);
+          state.sharing = { ...body, firewallUpdateRequired: false };
+          break;
         case "api/v1/secrets/save": assert.equal(new Set(Object.values(body)).size, 3); state.setup.complete = true; break;
         default: throw new Error(file);
       }
@@ -70,6 +73,7 @@ async function main() {
     await page.goto(url + "#token=" + token);
     await button("Select available").waitFor();
     assert.equal(page.url(), url);
+    await page.getByText("Local chat · Port 18080", { exact: true }).waitFor();
     assert.ok(await button("Start router").isDisabled());
     await screenshot("devices");
     await click("Troubleshoot Office");
@@ -107,12 +111,22 @@ async function main() {
     await click("Remove");
     await dialog.waitFor({ state: "hidden" });
     assert.equal(state.workers.length, 3);
-    await click("Sharing");
+    state.sharing.firewallUpdateRequired = true;
+    await click("Refresh device status");
+    await click("Review sharing");
+    await page.getByRole("columnheader", { name: /Chat.*18080/ }).waitFor();
+    await page.getByRole("columnheader", { name: /Dashboard.*18090/ }).waitFor();
+    await click("Apply sharing & firewall");
+    await page.getByText("The ports changed.", { exact: false }).waitFor({ state: "hidden" });
+    assert.ok(await button("Apply sharing & firewall").isDisabled());
+    assert.equal(state.sharing.firewallUpdateRequired, false);
+    assert.deepEqual(state.sharing.dashboardClientIps, ["192.168.1.11"]);
     await page.getByLabel("Dashboard for 192.168.1.11").uncheck();
     await click("Apply sharing & firewall");
     await page.waitForFunction(() => document.querySelector(".access")?.closest("fieldset")?.disabled === false);
     assert.deepEqual(state.sharing.dashboardClientIps, []);
     await click("Settings");
+    await page.getByText("Chat 18080 · Dashboard 18090 · Control Center 18091", { exact: true }).waitFor();
     await page.getByLabel("Context size (tokens)").fill("16384");
     await click("Save defaults");
     await button("Save defaults").waitFor({ state: "hidden" });

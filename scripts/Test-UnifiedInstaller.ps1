@@ -33,7 +33,7 @@ foreach ($Role in 'Worker','Coordinator') {
         if ($Source -notmatch 'Show-WorkerStatus\.ps1"" -Interactive"') { throw 'Worker status shortcut is not interactive.' }
     }
     else {
-        $Required += 'GPUmates-Coordinator.exe','llama-server.exe','Start-ModelRouterFromControl.ps1','Start-GPUmatesDashboard.ps1','Start-GPUmatesControlCenter.ps1','Install-Coordinator.ps1'
+        $Required += 'GPUmates-Coordinator.exe','llama-server.exe','Start-ModelRouterFromControl.ps1','Start-GPUmatesDashboard.ps1','Start-GPUmatesControlCenter.ps1','Install-Coordinator.ps1','GPUmates.Network.psm1'
     }
     foreach ($Name in $Required) {
         if (-not ($Files | Where-Object { $_.Contains("\$Name`"") })) { throw "$Role setup is missing $Name." }
@@ -72,11 +72,12 @@ try {
     $ScriptText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot 'Install-Coordinator.ps1'))
     $Begin = $ScriptText.IndexOf('$ResolvedInstallRoot = ')
     if ($Begin -lt 0) { throw 'Seed writer was not found.' }
-    $SeedWriter = [scriptblock]::Create($ScriptText.Substring($Begin))
+    $SeedWriter = [scriptblock]::Create('param($ScriptDirectory, $RouterPort, $DashboardPort, $ControlPort)' +
+        [Environment]::NewLine + $ScriptText.Substring($Begin).Replace('$PSScriptRoot', '$ScriptDirectory'))
     $InstallRoot = $Target
     $NodeName = 'Main PC'
     $CoordinatorAddress = '192.168.1.5'
-    & $SeedWriter
+    & $SeedWriter $PSScriptRoot -RouterPort 18080 -DashboardPort 18090 -ControlPort 18091
     $Nodes = Get-Content -Raw -LiteralPath (Join-Path $Target 'config\telemetry-nodes.json') | ConvertFrom-Json
     if ($Nodes.nodes.Count -ne 1 -or $Nodes.nodes[0].displayIp -ne $CoordinatorAddress -or
         $Nodes.nodes[0].name -ne $NodeName -or $Nodes.dashboard.allowedClientIps.Count -ne 1) {
@@ -86,7 +87,11 @@ try {
     if ([IO.File]::ReadAllText($Library).Trim() -ne 'version = 1') { throw 'Fresh library must be empty.' }
     $Example = "version = 1`r`n[local]`r`nmodel = X:/unavailable/test.gguf`r`n"
     [IO.File]::WriteAllText($Library, $Example)
-    & $SeedWriter
+    & $SeedWriter $PSScriptRoot
+    $Ports = Get-Content -Raw -LiteralPath (Join-Path $Target 'config\network.json') | ConvertFrom-Json
+    if ($Ports.routerPort -ne 18080 -or $Ports.dashboardPort -ne 18090 -or $Ports.controlPort -ne 18091) {
+        throw 'Upgrade changed configured ports.'
+    }
     if ([IO.File]::ReadAllText($Library) -cne $Example) { throw 'Upgrade modified preset content.' }
     Write-Host '[PASS] Clean first install seed and unchanged model library on upgrade.'
 }

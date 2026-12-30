@@ -13,7 +13,7 @@ type Page = keyof typeof pages;
 
 function Workspace({ control }: { control: Control }) {
   const { status, pending, run, problem, updated, checking, refresh, notify, notice } = control;
-  const { services: { router, dashboard }, setup, models, workers } = status;
+  const { services: { router, dashboard }, setup, models, workers, settings } = status;
   const [page, changePage] = useState<Page>("devices");
   const [draft, setDraft] = useState<string[] | null>(null);
   const select = (ips: string[] | null) => {
@@ -89,6 +89,10 @@ function Workspace({ control }: { control: Control }) {
 
     <main className="wrap">
       {problem && <div role="alert" className="banner callout">Showing the last known state. {problem}</div>}
+      {page !== "sharing" && status.sharing.firewallUpdateRequired && <div className="banner callout row between">
+        <strong>Apply sharing to update firewall access for the new ports.</strong>
+        <button onClick={() => navigate("sharing")}>Review sharing<Icon name="arrow" /></button>
+      </div>}
       {!problem && status.lastError && !notice?.error && !pending && <div className="banner callout">Last error · {status.lastError}</div>}
       {(page === "devices" || page === "models") && !setup.complete && <div className="banner callout row between">
         <strong>Save your three access keys before starting services.</strong>
@@ -112,7 +116,7 @@ function Workspace({ control }: { control: Control }) {
                 {router.error ? <small className="bad">{router.error}</small> :
                   !hasModels ? <button className="text" onClick={() => navigate("models")}>Add a GGUF model to start<Icon name="arrow" size={13} /></button> :
                   <button className="text" onClick={() => navigate("models")}>{router.running ? activeModel || "Choose model" : `${models.length} model${models.length === 1 ? "" : "s"} in library`}<Icon name="arrow" size={13} /></button>}
-                <small>{router.mode === "lan" ? "LAN chat" : "Local chat"} · {router.url || "Port 8080"}</small>
+                <small>{router.mode === "lan" ? "LAN chat" : "Local chat"} · {router.url || `Port ${settings.routerPort}`}</small>
               </div>
               <div className="actions">
                 {router.running && <OpenLink href={router.url}>Open chat</OpenLink>}
@@ -124,7 +128,7 @@ function Workspace({ control }: { control: Control }) {
               <div className="grow">
                 <div className="row"><h3>Dashboard</h3><State tone={dashboard.running ? "ok" : ""}>{dashboard.running ? "Running" : "Stopped"}</State></div>
                 {dashboard.error ? <small className="bad">{dashboard.error}</small> : <p>{dashboard.running ? "GPU usage and memory" : "Start to see GPU details"}</p>}
-                <small>Read only · {dashboard.url || "Port 8090"}</small>
+                <small>Read only · {dashboard.url || `Port ${settings.dashboardPort}`}</small>
               </div>
               <div className="actions">
                 {dashboard.running && <OpenLink href={dashboard.url}>Open dashboard</OpenLink>}

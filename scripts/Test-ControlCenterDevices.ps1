@@ -5,6 +5,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Net.Http
 Import-Module (Join-Path $PSScriptRoot 'GPUmates.Telemetry.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'GPUmates.Network.psm1') -Force
 
 # Exercise the production functions without starting a controller or using an
 # installed profile. Only a temporary directory and loopback sockets are used.
@@ -154,6 +155,7 @@ if ([IO.Path]::GetDirectoryName($TestRoot) -ne $Parent.TrimEnd('\')) { throw 'Un
 New-Item -ItemType Directory -Path $TestRoot | Out-Null
 try {
     $script:ProjectRoot = $TestRoot
+    $script:NetworkConfiguration = Get-GPUmatesNetworkConfiguration -ProjectRoot $TestRoot
     $script:NodeConfigPath = Join-Path $TestRoot 'nodes.json'
     $script:ControlConfigPath = Join-Path $TestRoot 'control.json'
     $script:RouterRuntimeConfigPath = Join-Path $TestRoot 'router-runtime.json'

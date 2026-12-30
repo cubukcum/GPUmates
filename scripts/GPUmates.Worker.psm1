@@ -197,7 +197,7 @@ function Start-GPUmatesWorkerServices {
         Start-Process -FilePath $PowerShellExe -ArgumentList $Arguments -WorkingDirectory $Root -WindowStyle Normal | Out-Null
         Write-Host "Opened the $Service window."
     }
-    Write-Host 'Keep both windows open. On first use, paste the AgentKey into the telemetry window.'
+    Write-Host 'Keep both windows open. When prompted, enter the main PC AgentKey in the telemetry window.'
 }
 
 Export-ModuleMember -Function Get-GPUmatesWorkerConfiguration, Get-GPUmatesWorkerStatus, New-GPUmatesWorkerGuard, Start-GPUmatesWorkerServices

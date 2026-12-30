@@ -31,6 +31,8 @@ A browser-only client installs nothing.
 1. Run `GPUmates-Setup-0.4.1.exe`, approve UAC, and choose **Main PC /
    Coordinator**.
 2. Confirm PC1's name and its reserved private IPv4 address.
+   Choose three different free TCP ports from 1024 to 65535, or keep the
+   chat, dashboard and Control Center defaults of 8080, 8090 and 8091.
 3. Leave **Open GPUmates Coordinator now** selected.
 4. In **Settings**, generate the Agent, Dashboard, and Llama API keys.
    Copy them into a password manager before choosing **Save keys**.
@@ -40,7 +42,7 @@ A browser-only client installs nothing.
    to include reachable workers, then **Start all**. Choose **Load** in **Models**.
 
 The Control Center is opened from **Start menu -> GPUmates Coordinator** at
-`http://127.0.0.1:8091/`. Always use the shortcut because the launcher supplies
+`http://127.0.0.1:CONTROL-PORT/` (8091 by default). Always use the shortcut because the launcher supplies
 the per-session administration token. Setup does not include GGUF files.
 
 ## Install PC2 and later workers
@@ -48,14 +50,16 @@ the per-session administration token. Setup does not include GGUF files.
 1. Copy the same `GPUmates-Setup-0.4.1.exe` and checksum sidecar to the worker.
 2. Run Setup, approve UAC, and choose **GPU Worker**.
 3. Enter a unique worker name, PC1's private IPv4, and this worker's detected
-   private IPv4.
+   private IPv4. Use PC1's dashboard port (8090 by default).
 4. Leave **Enable persistent worker tensor cache** selected for faster reloads on
    a trusted worker. Clear it to disable future caching. To erase tensor files
    already stored by an earlier installation, use **GPUmates Worker Cache
    Settings > Clear cache** after Setup.
 5. Leave **Start GPUmates Worker now** selected.
 6. On the first telemetry start, paste the same AgentKey saved by PC1. It is
-   protected for that Windows account with DPAPI.
+   protected for that Windows account with DPAPI and associated with PC1's IP.
+   Changing that IP prompts for the new Coordinator's AgentKey. A key saved
+   without a coordinator address also prompts once after upgrading.
 
 The worker creates inbound TCP 50052 and 9835 rules restricted to PC1's exact
 IP. Its two visible PowerShell windows must stay open. After a reboot, use
@@ -73,9 +77,14 @@ enabled setting.
 Browser clients do not install GPUmates. In PC1's Control Center, add every
 client's exact private IP under **Sharing** and apply the firewall change:
 
-- Chat and model UI: `http://PC1-IP:8080` with the Llama API key.
-- Read-only node dashboard: `http://PC1-IP:8090` with the DashboardKey.
-- PC1 administration: `http://127.0.0.1:8091` on PC1 only.
+- Chat and model UI: `http://PC1-IP:ROUTER-PORT` with the Llama API key (8080 by default).
+- Read-only node dashboard: `http://PC1-IP:DASHBOARD-PORT` with the DashboardKey (8090 by default).
+- PC1 administration: `http://127.0.0.1:CONTROL-PORT` on PC1 only (8091 by default).
+
+Use the URLs shown in the Control Center. Applying **Sharing** creates Windows
+Firewall rules for the selected chat and dashboard ports, restricted to the
+exact private client IPs you allow. The Control Center stays local to PC1.
+Enable LAN chat sharing and start the relevant service for its LAN URL to work.
 
 RPC online and telemetry online are separate signals. A worker must have RPC
 TCP 50052 online to contribute to inference. Telemetry TCP 9835 controls its
@@ -90,9 +99,11 @@ dashboard card.
    UI is unavailable, restart Windows and leave GPUmates closed.
 2. Close both worker windows on each GPU PC. Run the same installer on each
    worker first, keeping the saved name, addresses, installation folder and
-   cache choice. Start the worker again.
+   cache choice. Keep the dashboard port in sync with PC1. Start the worker
+   again and enter the main PC's AgentKey if the telemetry window asks for it.
 3. Run the installer on PC1. Keep the same name, IP, folder and Windows
-   account. Reopen **GPUmates Coordinator** from Start. The installer keeps
+   account and ports. Reopen **GPUmates Coordinator** from Start. If you
+   changed the ports, apply **Sharing** again. The installer keeps
    the existing unified role and the coordinator's per-user data. Check
    **Settings** for saved keys and **Models** for the existing library.
 4. In **Devices**, choose **Select available**, then **Start all**. If the router
@@ -104,7 +115,8 @@ Status** and enter **S** to start missing services. Enter **R** to refresh.
 **Main PC only** lets you keep working while all remote PCs are offline.
 
 Run a newer unified Setup and keep the same role to upgrade. Setup remembers
-the role, node name, network addresses, and any cache choice saved by version
+the role, node name, network addresses, selected Coordinator ports, the Worker's
+dashboard port, and any cache choice saved by version
 0.3.1 or later. A legacy upgrade with no saved cache choice starts unchecked
 so persistent storage is not enabled silently. Changing a computer between
 Coordinator and Worker requires uninstalling GPUmates first; Setup refuses an
@@ -128,16 +140,22 @@ after Windows restarts.
 Coordinator, with explicit values recommended:
 
 ```powershell
-.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1
+.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
 ```
 
 Worker requires all four role/network parameters:
 
 ```powershell
-.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /CACHE=1
+.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
 ```
 
 Use `/CACHE=0` to opt out of persistent worker tensor caching.
+Port parameters are optional: Setup reuses saved choices on an upgrade and
+uses 8080/8090/8091 for a fresh Coordinator install. Invalid, duplicate, or
+occupied Coordinator ports block silent installation too. The standalone
+Coordinator installer accepts the same `/COORDINATORIP`, `/NODENAME`, and three
+port parameters. Coordinator port choices are written to the installation's
+`config\network.json` for its launcher, runtime services, and sharing rules.
 For silent Worker installation or upgrade, `/CACHE=1` or `/CACHE=0` is
 required so persistent model-data storage is always an explicit choice.
 

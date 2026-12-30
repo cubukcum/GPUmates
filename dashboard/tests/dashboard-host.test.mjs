@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { once } from "node:events";
 import { spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { copyFile, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -15,7 +15,8 @@ test("dashboard polls workers concurrently, caches and hot-reloads the validated
   skip: process.platform !== "win32", timeout: 60_000,
 }, async (t) => {
   const root = await mkdtemp(join(tmpdir(), "gpumates-monitor-"));
-  const script = join(root, "Start-GPUmatesDashboard.ps1");
+  const scripts = join(root, "scripts");
+  const script = join(scripts, "Start-GPUmatesDashboard.ps1");
   const configPath = join(root, "nodes.json");
   const agentKey = randomUUID();
   const dashboardKey = randomUUID();
@@ -69,9 +70,11 @@ test("dashboard polls workers concurrently, caches and hot-reloads the validated
     config.nodes.push({ host: "127.0.0.1", displayIp, name: "PC" + index, role: "worker", port });
   }
   await save();
+  await mkdir(scripts);
   await copyFile(new URL("../../scripts/Start-GPUmatesDashboard.ps1", import.meta.url), script);
+  await copyFile(new URL("../../scripts/GPUmates.Network.psm1", import.meta.url), join(scripts, "GPUmates.Network.psm1"));
   const telemetry = await readFile(new URL("../../scripts/GPUmates.Telemetry.psm1", import.meta.url), "utf8");
-  await writeFile(join(root, "GPUmates.Telemetry.psm1"), telemetry + `
+  await writeFile(join(scripts, "GPUmates.Telemetry.psm1"), telemetry + `
 function Get-GPUmatesTelemetrySnapshot {
     param($NodeName, $NodeIP, $Role, $SampleIntervalSeconds)
     return @{node=@{name=$NodeName; ip="$NodeIP"; role=$Role}; online=$true; gpu=@()}

@@ -17,10 +17,10 @@ Do not install both roles on one PC. The Coordinator already uses its own GPU
 directly. RPC on TCP 50052 is experimental and unencrypted. Both the worker
 and its Windows Firewall rule restrict access to the main PC address. IP
 filtering does not authenticate clients. Use only trusted models, model
-templates and clients. Shared
-chat (8080), dashboard (8090), worker telemetry (9835), and RPC (50052) must
-stay on a trusted private LAN. Never port-forward them. The PC1 administration
-port (8091) must remain loopback-only.
+templates and clients. Shared chat and the dashboard (defaults 8080 and 8090),
+worker telemetry (9835) and RPC (50052) must stay on a trusted private LAN.
+Never port-forward them. The PC1 administration port (default 8091) must
+remain loopback-only.
 
 Worker Setup enables a persistent local tensor cache by default to make repeat
 model loads faster. Raw model tensor data can use several gigabytes and remains
