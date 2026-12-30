@@ -1,4 +1,4 @@
-#define AppVersion "0.4.2"
+#define AppVersion "0.4.3"
 #define ProjectRoot "..\.."
 
 [Setup]
@@ -49,6 +49,7 @@ Type: files; Name: "{app}\coordinator\static\assets\index-B7w-H8dT.js"; Check: I
 Type: files; Name: "{app}\coordinator\static\assets\index-cn5254A9.js"; Check: IsCoordinator
 Type: files; Name: "{app}\coordinator\static\assets\index-BLDuxq1C.js"; Check: IsCoordinator
 Type: files; Name: "{app}\coordinator\static\assets\index-CnEjT8DF.js"; Check: IsCoordinator
+Type: files; Name: "{app}\coordinator\static\assets\index-BHKx5Ccl.js"; Check: IsCoordinator
 Type: files; Name: "{app}\dashboard\static\assets\index-C0_FGvwE.js"; Check: IsCoordinator
 Type: files; Name: "{app}\dashboard\static\assets\index-BrjFHLDU.js"; Check: IsCoordinator
 Type: files; Name: "{app}\chat\static\_app\immutable\bundle.CYcNW00F.js"; Check: IsCoordinator
@@ -60,6 +61,7 @@ Type: files; Name: "{app}\chat\static\workbox-b3c04f83.js"; Check: IsCoordinator
 Source: "{#ProjectRoot}\scripts\Detect-WorkerIP.ps1"; Flags: dontcopy
 Source: "{#ProjectRoot}\scripts\Test-CoordinatorInstallReady.ps1"; Flags: dontcopy
 Source: "{#ProjectRoot}\scripts\Test-WorkerInstallReady.ps1"; Flags: dontcopy
+Source: "{#ProjectRoot}\scripts\Test-GPUmatesRoleChange.ps1"; Flags: dontcopy
 
 ; Shared CUDA/ggml runtime is stored once in the unified payload.
 Source: "{#ProjectRoot}\runtime\ggml*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
@@ -148,8 +150,15 @@ Root: HKLM; Subkey: "Software\GPUmates\Coordinator"; ValueType: string; ValueNam
 Root: HKLM; Subkey: "Software\GPUmates\Unified"; ValueType: string; ValueName: "DashboardPort"; ValueData: "{code:GetWorkerDashboardPort}"; Flags: uninsdeletevalue; Check: IsWorker
 
 [Code]
+const
+  UnifiedKey = 'Software\GPUmates\Unified';
+  UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C45B8B6-583E-4E0B-8E3E-E6686F72614F}_is1';
+
 var
   RolePage: TInputOptionWizardPage;
+  EditSettings: TNewCheckBox;
+  PreviousRole, PreviousRoot: String;
+  RoleChangeConfirmed, RemovalStarted, RefreshIdentity: Boolean;
   CoordinatorPage: TInputQueryWizardPage;
   WorkerPage: TInputQueryWizardPage;
   CachePage: TInputOptionWizardPage;
@@ -244,7 +253,12 @@ function SelectedRole: String;
 begin
   if RolePage <> nil then
   begin
-    if RolePage.SelectedValueIndex = 1 then
+    if PreviousRole = 'worker' then
+    begin
+      if RolePage.SelectedValueIndex = 0 then Result := 'worker'
+      else Result := 'coordinator';
+    end
+    else if RolePage.SelectedValueIndex = 1 then
       Result := 'worker'
     else
       Result := 'coordinator';
@@ -257,6 +271,24 @@ begin
     if Result = '' then
       Result := 'coordinator';
   end;
+end;
+
+function ChangingRole: Boolean;
+begin
+  Result := (PreviousRole <> '') and (SelectedRole <> PreviousRole);
+end;
+
+function PreserveSettings: Boolean;
+begin
+  Result := False;
+  if (PreviousRole <> '') and not WizardSilent and not ChangingRole then
+    Result := not EditSettings.Checked;
+end;
+
+function RoleLabel(const Role: String): String;
+begin
+  if Role = 'worker' then Result := 'GPU Worker'
+  else Result := 'Main PC';
 end;
 
 function GetSelectedRole(Param: String): String;
@@ -303,7 +335,7 @@ end;
 
 function InitializeSetup: Boolean;
 var
-  SuppliedRole, InstalledRole, CacheParam: String;
+  SuppliedRole, CacheParam: String;
 begin
   Result := False;
   CacheParam := GetCacheParameter;
@@ -318,12 +350,18 @@ begin
     MsgBox('ROLE must be coordinator or worker.', mbError, MB_OK);
     Exit;
   end;
-  InstalledRole := ReadInstalledRole;
-  if (SuppliedRole <> '') and (InstalledRole <> '') and
-     (NormalizeRole(SuppliedRole) <> InstalledRole) then
+  PreviousRole := ReadInstalledRole;
+  PreviousRoot := ReadStoredSetting('InstallPath');
+  if ((PreviousRole = '') and RegKeyExists(HKLM64, UninstallKey)) or
+     ((PreviousRole <> '') and (PreviousRoot = '')) then
   begin
-    MsgBox('GPUmates is already installed as ' + InstalledRole +
-      '. Uninstall it before changing this PC''s role.', mbError, MB_OK);
+    SuppressibleMsgBox('The previous GPUmates installation is incomplete. Repair or remove it in Windows Settings before installing again.', mbError, MB_OK, IDOK);
+    Exit;
+  end;
+  if WizardSilent and (SuppliedRole <> '') and (PreviousRole <> '') and
+     (SuppliedRole <> PreviousRole) then
+  begin
+    Log('Changing roles requires interactive Setup and confirmation.');
     Exit;
   end;
   if LegacyKeyExists('{2E94DD0C-C7F2-44C8-B59D-D55799DB7A61}_is1') or
@@ -335,7 +373,7 @@ begin
   Result := True;
 end;
 
-function DetectPrivateIP: String;
+function DetectPrivateIP(const PreferredIP: String): String;
 var
   PowerShellExe, ScriptPath, OutputPath, Params: String;
   DetectedText: AnsiString;
@@ -343,11 +381,13 @@ var
 begin
   Result := '';
   try
-    ExtractTemporaryFile('Detect-WorkerIP.ps1');
+    if not FileExists(ExpandConstant('{tmp}\Detect-WorkerIP.ps1')) then
+      ExtractTemporaryFile('Detect-WorkerIP.ps1');
     PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
     ScriptPath := ExpandConstant('{tmp}\Detect-WorkerIP.ps1');
     OutputPath := ExpandConstant('{tmp}\gpumates-detected-ip.txt');
     Params := '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + ScriptPath + '" -OutputPath "' + OutputPath + '"';
+    if PreferredIP <> '' then Params := Params + ' -PreferredIP "' + PreferredIP + '"';
     if Exec(PowerShellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode) and
        (ResultCode = 0) and LoadStringFromFile(OutputPath, DetectedText) then
       Result := Trim(String(DetectedText));
@@ -357,35 +397,58 @@ begin
   end;
 end;
 
+procedure RoleChoiceChanged(Sender: TObject);
+begin
+  EditSettings.Enabled := not ChangingRole;
+end;
+
+procedure CreateRolePage;
+var
+  OtherRole: String;
+begin
+  if PreviousRole = '' then
+  begin
+    RolePage := CreateInputOptionPage(wpInfoBefore, 'Choose this computer''s role',
+      'Install one role on this PC',
+      'Choose Main PC on the computer that stores your GGUF models. Other GPU computers use Worker.', True, False);
+    RolePage.Add('Main PC / Coordinator - manage models, devices and sharing');
+    RolePage.Add('GPU Worker - contribute this PC''s GPU to the Main PC');
+    if GetRoleParameter = 'worker' then RolePage.SelectedValueIndex := 1
+    else RolePage.SelectedValueIndex := 0;
+    Exit;
+  end;
+
+  if PreviousRole = 'worker' then OtherRole := 'coordinator' else OtherRole := 'worker';
+  RolePage := CreateInputOptionPage(wpInfoBefore, 'Update GPUmates',
+    'This PC is currently set up as ' + RoleLabel(PreviousRole) + '.',
+    'Keep your current setup or choose a different role. You can review the changes before installation.', True, False);
+  RolePage.Add('Keep my role and settings (' + RoleLabel(PreviousRole) + ')');
+  RolePage.Add('Change this PC''s role to ' + RoleLabel(OtherRole));
+  if GetRoleParameter = OtherRole then RolePage.SelectedValueIndex := 1
+  else RolePage.SelectedValueIndex := 0;
+  RolePage.CheckListBox.Height := ScaleY(62);
+  EditSettings := TNewCheckBox.Create(RolePage);
+  EditSettings.Parent := RolePage.Surface;
+  EditSettings.Top := RolePage.CheckListBox.Top + RolePage.CheckListBox.Height + ScaleY(4);
+  EditSettings.Left := RolePage.CheckListBox.Left;
+  EditSettings.Width := RolePage.SurfaceWidth;
+  EditSettings.Caption := 'Edit settings for my current role';
+  EditSettings.Checked := ExpandConstant('{param:NODENAME|}{param:COORDINATORIP|}{param:WORKERIP|}{param:ROUTERPORT|}{param:DASHBOARDPORT|}{param:CONTROLPORT|}{param:CACHE|}') <> '';
+  RolePage.CheckListBox.OnClickCheck := @RoleChoiceChanged;
+  RoleChoiceChanged(nil);
+end;
+
 procedure InitializeWizard;
 var
-  RoleParam, InstalledRole, NodeParam, CoordinatorParam, WorkerParam, DashboardPortParam: String;
+  NodeParam, CoordinatorParam, WorkerParam, DashboardPortParam: String;
 begin
-  RolePage := CreateInputOptionPage(
-    wpInfoBefore,
-    'Choose this computer''s role',
-    'Install exactly one GPUmates role',
-    'Choose Main PC only on the computer that stores GGUF models. Every additional NVIDIA GPU computer uses Worker.',
-    True,
-    False
-  );
-  RolePage.Add('Main PC / Coordinator - model library, inference, Control Center, and dashboard');
-  RolePage.Add('GPU Worker - contribute this PC''s NVIDIA GPU to the Main PC');
-
-  RoleParam := GetRoleParameter;
-  InstalledRole := ReadInstalledRole;
-  if InstalledRole <> '' then
-    RoleParam := InstalledRole;
-  if RoleParam = 'worker' then
-    RolePage.SelectedValueIndex := 1
-  else
-    RolePage.SelectedValueIndex := 0;
+  CreateRolePage;
 
   CoordinatorPage := CreateInputQueryPage(
     RolePage.ID,
     'Main PC network identity',
     'Confirm the Coordinator name and private IPv4 address',
-    'Use a DHCP-reserved or static RFC1918 address. Setup creates a local-only seed; workers are added later in the Control Center.'
+    'Use this PC''s own private network address. Add other computers in the Control Center.'
   );
   CoordinatorPage.Add('Coordinator name:', False);
   CoordinatorPage.Add('This Main PC IPv4:', False);
@@ -395,7 +458,7 @@ begin
     CoordinatorPortsPage.ID,
     'Worker private LAN configuration',
     'Choose the Main PC and this worker address',
-    'Use fixed RFC1918 IPv4 addresses. Setup will permit only the Main PC through Windows Firewall.'
+    'Enter the Main PC''s address and dashboard port. Confirm the detected address belongs to this worker.'
   );
   WorkerPage.Add('Worker name:', False);
   WorkerPage.Add('Coordinator / Main PC IPv4:', False);
@@ -410,16 +473,20 @@ begin
   CoordinatorPage.Values[0] := NodeParam;
   WorkerPage.Values[0] := NodeParam;
   CoordinatorParam := Trim(ExpandConstant('{param:COORDINATORIP|}'));
-  if CoordinatorParam = '' then
-    CoordinatorParam := ReadStoredSetting('CoordinatorIP');
+  // CoordinatorIP means this PC on Main and the remote PC on Worker.
   CoordinatorPage.Values[1] := CoordinatorParam;
   WorkerPage.Values[1] := CoordinatorParam;
+  if CoordinatorParam = '' then
+  begin
+    if PreviousRole = 'coordinator' then CoordinatorPage.Values[1] := ReadStoredSetting('CoordinatorIP');
+    if PreviousRole = 'worker' then WorkerPage.Values[1] := ReadStoredSetting('CoordinatorIP');
+  end;
   WorkerParam := Trim(ExpandConstant('{param:WORKERIP|}'));
-  if WorkerParam = '' then
+  if (WorkerParam = '') and (PreviousRole = 'worker') then
     WorkerParam := ReadStoredSetting('WorkerIP');
   WorkerPage.Values[2] := WorkerParam;
   DashboardPortParam := Trim(ExpandConstant('{param:DASHBOARDPORT|}'));
-  if DashboardPortParam = '' then
+  if (DashboardPortParam = '') and (PreviousRole = 'worker') then
     DashboardPortParam := ReadStoredSetting('DashboardPort');
   if DashboardPortParam = '' then DashboardPortParam := '8090';
   WorkerPage.Values[3] := DashboardPortParam;
@@ -438,19 +505,19 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((PageID = RolePage.ID) and (ReadInstalledRole <> '')) or
-            ((PageID = CoordinatorPage.ID) and IsWorker) or
-            ((PageID = CoordinatorPortsPage.ID) and IsWorker) or
-            ((PageID = WorkerPage.ID) and IsCoordinator) or
-            ((PageID = CachePage.ID) and IsCoordinator);
+  Result := (((PageID = CoordinatorPage.ID) or (PageID = CoordinatorPortsPage.ID)) and
+             (IsWorker or PreserveSettings)) or
+            (((PageID = WorkerPage.ID) or (PageID = CachePage.ID)) and
+             (IsCoordinator or PreserveSettings)) or
+            ((PageID = wpSelectDir) and (PreviousRole <> '') and not ChangingRole);
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
   if (CurPageID = CoordinatorPage.ID) and (Trim(CoordinatorPage.Values[1]) = '') then
-    CoordinatorPage.Values[1] := DetectPrivateIP;
+    CoordinatorPage.Values[1] := DetectPrivateIP('');
   if (CurPageID = WorkerPage.ID) and (Trim(WorkerPage.Values[2]) = '') then
-    WorkerPage.Values[2] := DetectPrivateIP;
+    WorkerPage.Values[2] := DetectPrivateIP('');
 end;
 
 function IsPrivateIPv4(const Value: String): Boolean;
@@ -504,17 +571,8 @@ begin
 end;
 
 function ValidateCurrentRole(var ErrorText: String; CheckPorts: Boolean): Boolean;
-var
-  InstalledRole: String;
 begin
-  Result := False;
   ErrorText := '';
-  InstalledRole := ReadInstalledRole;
-  if (InstalledRole <> '') and (InstalledRole <> SelectedRole) then
-  begin
-    ErrorText := 'GPUmates is already installed as ' + InstalledRole + '. Uninstall it before changing this PC''s role.';
-    Exit;
-  end;
   if IsCoordinator then
   begin
     if not IsValidNodeName(CoordinatorPage.Values[0]) then
@@ -540,35 +598,91 @@ begin
   Result := ErrorText = '';
 end;
 
+function SavedPort(const Name, DefaultPort: String): String;
+begin
+  if not RegQueryStringValue(HKLM64, 'Software\GPUmates\Coordinator', Name, Result) then
+    Result := DefaultPort;
+end;
+
+procedure LoadPreservedSettings;
+var
+  LocalPage: TInputQueryWizardPage;
+  LocalField: Integer;
+  LocalIP, Detected, ValidationError: String;
+begin
+  // Re-read the saved settings even after Back. Abandoned edits and command
+  // line overrides must not leak into a "Keep" update.
+  if IsWorker then
+  begin
+    LocalPage := WorkerPage;
+    LocalField := 2;
+    WorkerPage.Values[1] := ReadStoredSetting('CoordinatorIP');
+    WorkerPage.Values[2] := ReadStoredSetting('WorkerIP');
+    WorkerPage.Values[3] := ReadStoredSetting('DashboardPort');
+    if WorkerPage.Values[3] = '' then WorkerPage.Values[3] := '8090';
+    CachePage.Values[0] := ReadStoredCacheEnabled;
+  end
+  else
+  begin
+    LocalPage := CoordinatorPage;
+    LocalField := 1;
+    CoordinatorPage.Values[1] := ReadStoredSetting('CoordinatorIP');
+    CoordinatorPortsPage.Values[0] := SavedPort('RouterPort', '8080');
+    CoordinatorPortsPage.Values[1] := SavedPort('DashboardPort', '8090');
+    CoordinatorPortsPage.Values[2] := SavedPort('ControlPort', '8091');
+  end;
+  LocalPage.Values[0] := ReadStoredSetting('NodeName');
+  LocalIP := LocalPage.Values[LocalField];
+  if IsPrivateIPv4(LocalIP) then Detected := DetectPrivateIP(LocalIP)
+  else Detected := DetectPrivateIP('');
+  if (LocalIP <> Detected) or not ValidateCurrentRole(ValidationError, True) then
+  begin
+    EditSettings.Checked := True;
+    if IsPrivateIPv4(Detected) then LocalPage.Values[LocalField] := Detected;
+    MsgBox('Some saved network settings need attention. Review the address and ports on the next screens before updating.', mbInformation, MB_OK);
+  end;
+end;
+
+function RoleChangeNotice: String;
+begin
+  if PreviousRole = 'coordinator' then
+    Result := 'Setup will remove the Main PC app, shortcuts and sharing rules. Your saved settings, keys, model list and GGUF files stay on this PC. The worker will need the new Main PC''s AgentKey.'
+  else
+    Result := 'Setup will remove the worker app, shortcuts, firewall rules, worker settings, logs and the installing user''s saved worker key. Cached tensors stay on disk. Previous Main PC settings may be reused.';
+end;
+
 function NextButtonClick(CurPageID: Integer): Boolean;
 var
-  ErrorText, InstalledPath, InstalledRole: String;
+  ErrorText: String;
 begin
   Result := True;
   if CurPageID = RolePage.ID then
   begin
-    InstalledRole := ReadInstalledRole;
-    if (InstalledRole <> '') and (InstalledRole <> SelectedRole) then
-    begin
-      MsgBox('GPUmates is already installed as ' + InstalledRole +
-        '. Uninstall it before changing this PC''s role.', mbError, MB_OK);
-      Result := False;
-      Exit;
-    end;
-    if RegQueryStringValue(HKLM64, 'Software\GPUmates\Unified', 'InstallPath', InstalledPath) and
-       (ReadInstalledRole = SelectedRole) then
-      WizardForm.DirEdit.Text := InstalledPath
-    else
+    RoleChangeConfirmed := False;
+    if (PreviousRole <> '') and not ChangingRole then
+      WizardForm.DirEdit.Text := PreviousRoot
+    else if not WizardSilent then
       WizardForm.DirEdit.Text := RoleDefaultDirectory(SelectedRole);
+    if PreserveSettings then LoadPreservedSettings;
     Exit;
   end;
   if (CurPageID = CoordinatorPage.ID) or (CurPageID = CoordinatorPortsPage.ID) or (CurPageID = WorkerPage.ID) then
   begin
     if not ValidateCurrentRole(ErrorText, CurPageID <> CoordinatorPage.ID) then
     begin
-      MsgBox(ErrorText, mbError, MB_OK);
+      SuppressibleMsgBox(ErrorText, mbError, MB_OK, IDOK);
       Result := False;
     end;
+  end;
+  if (CurPageID = wpReady) and ChangingRole then
+  begin
+    RoleChangeConfirmed := False;
+    if not WizardSilent then
+      RoleChangeConfirmed := MsgBox('Change this PC from ' + RoleLabel(PreviousRole) +
+        ' to ' + RoleLabel(SelectedRole) + '?' + #13#10#13#10 + RoleChangeNotice + #13#10#13#10 +
+        'If installation is interrupted after removal, run Setup again.',
+        mbConfirmation, MB_YESNO or MB_DEFBUTTON2) = IDYES;
+    Result := RoleChangeConfirmed;
   end;
 end;
 
@@ -603,13 +717,90 @@ begin
   Result := 'http://' + Trim(WorkerPage.Values[1]) + ':' + GetWorkerDashboardPort('');
 end;
 
-function PrepareToInstall(var NeedsRestart: Boolean): String;
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo,
+  MemoTypeInfo, MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+begin
+  if ChangingRole then
+    Result := 'Change from ' + RoleLabel(PreviousRole) + ' to ' + RoleLabel(SelectedRole) +
+      NewLine + RoleChangeNotice
+  else if PreserveSettings then
+    Result := 'Keep ' + RoleLabel(SelectedRole) + ' and its settings'
+  else Result := 'Set up ' + RoleLabel(SelectedRole);
+  Result := Result + NewLine + NewLine + GetNodeName('');
+  if IsCoordinator then
+    Result := Result + '  (' + GetCoordinatorIP('') + ')' + NewLine +
+      'Chat ' + GetRouterPort('') + '    Dashboard ' + GetCoordinatorDashboardPort('') +
+      '    Control Center ' + GetControlPort('')
+  else
+  begin
+    Result := Result + '  (' + GetWorkerIP('') + ')' + NewLine +
+      'Main PC ' + GetCoordinatorIP('') + '    Dashboard ' + GetWorkerDashboardPort('');
+    if IsCacheEnabled then Result := Result + NewLine + 'Worker tensor cache enabled'
+    else Result := Result + NewLine + 'Worker tensor cache disabled';
+  end;
+  Result := Result + NewLine + NewLine + MemoDirInfo + NewLine + MemoTasksInfo;
+end;
+
+function RunSetupCheck(const ScriptName, Arguments: String): String;
 var
-  PowerShellExe, ScriptPath, ErrorPath, Params, ErrorText, ValidationError: String;
+  ScriptPath, ErrorPath, Params: String;
   LoadedError: AnsiString;
   ResultCode: Integer;
 begin
   Result := '';
+  ScriptPath := ExpandConstant('{tmp}\') + ScriptName;
+  if not FileExists(ScriptPath) then ExtractTemporaryFile(ScriptName);
+  ErrorPath := ExpandConstant('{tmp}\gpumates-preflight-error.txt');
+  DeleteFile(ErrorPath);
+  Params := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
+    ScriptPath + '" -ErrorPath "' + ErrorPath + '" ' + Arguments;
+  if (not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+  begin
+    if LoadStringFromFile(ErrorPath, LoadedError) then Result := Trim(String(LoadedError));
+    if Result = '' then Result := 'Setup could not complete ' + ScriptName + '. Check the Setup log.';
+  end;
+  DeleteFile(ErrorPath);
+end;
+
+#include "ChangeRole.iss"
+
+function CheckInstallation: String;
+begin
+  Result := '';
+  if (ReadInstalledRole <> PreviousRole) or
+    ((PreviousRole <> '') and (CompareText(ReadStoredSetting('InstallPath'), PreviousRoot) <> 0)) then
+  begin
+    Result := 'The installed role or folder changed. Close this installer and run Setup again.';
+    Exit;
+  end;
+  if ChangingRole then
+  begin
+    Result := CheckPreviousRole(False);
+    if Result <> '' then Exit;
+  end;
+  if IsCoordinator then
+    Result := RunSetupCheck('Test-CoordinatorInstallReady.ps1', '-CoordinatorIP "' +
+      GetCoordinatorIP('') + '" -InstallRoot "' + ExpandConstant('{app}') + '"' + CoordinatorPortArguments)
+  else
+    Result := RunSetupCheck('Test-WorkerInstallReady.ps1', '-WorkerIP "' + GetWorkerIP('') + '"');
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  ValidationError: String;
+begin
+  Result := '';
+  if RemovalStarted then
+  begin
+    Result := 'The previous installation has already been changed. Close this installer and run Setup again.';
+    Exit;
+  end;
+  if ChangingRole and (WizardSilent or not RoleChangeConfirmed) then
+  begin
+    Result := 'Run Setup interactively to confirm the role change.';
+    Exit;
+  end;
   if WizardSilent and (Trim(ExpandConstant('{param:ROLE|}')) = '') then
   begin
     Result := 'Silent setup requires /ROLE=coordinator or /ROLE=worker.';
@@ -629,42 +820,26 @@ begin
     Exit;
   end;
   if IsCoordinator and (Trim(CoordinatorPage.Values[1]) = '') then
-    CoordinatorPage.Values[1] := DetectPrivateIP;
+    CoordinatorPage.Values[1] := DetectPrivateIP('');
   if not ValidateCurrentRole(ValidationError, True) then
   begin
     Result := ValidationError;
     Exit;
   end;
 
-  PowerShellExe := ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe');
-  ErrorPath := ExpandConstant('{tmp}\gpumates-preflight-error.txt');
-  DeleteFile(ErrorPath);
-  if IsCoordinator then
-  begin
-    ExtractTemporaryFile('Test-CoordinatorInstallReady.ps1');
-    ScriptPath := ExpandConstant('{tmp}\Test-CoordinatorInstallReady.ps1');
-    Params := '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + ScriptPath +
-      '" -CoordinatorIP "' + GetCoordinatorIP('') + '" -ErrorPath "' + ErrorPath +
-      '" -InstallRoot "' + ExpandConstant('{app}') + '"' + CoordinatorPortArguments;
-  end
-  else
-  begin
-    ExtractTemporaryFile('Test-WorkerInstallReady.ps1');
-    ScriptPath := ExpandConstant('{tmp}\Test-WorkerInstallReady.ps1');
-    Params := '-NoLogo -NoProfile -ExecutionPolicy Bypass -File "' + ScriptPath +
-      '" -WorkerIP "' + GetWorkerIP('') + '" -ErrorPath "' + ErrorPath + '"';
-  end;
-
-  if (not Exec(PowerShellExe, Params, '', SW_HIDE, ewWaitUntilTerminated, ResultCode)) or
-     (ResultCode <> 0) then
-  begin
-    if LoadStringFromFile(ErrorPath, LoadedError) then
-      ErrorText := Trim(String(LoadedError))
-    else
-      ErrorText := 'Verify the selected IP, free ports, NVIDIA driver, usable GPU, and Microsoft Visual C++ v14 x64 runtime.';
-    Result := 'GPUmates pre-install check failed: ' + ErrorText;
-  end;
-  DeleteFile(ErrorPath);
+  // All checks are read-only until the operator has approved the switch and
+  // the target role, hardware and ports have passed validation.
+  repeat
+    Result := CheckInstallation;
+    if Result = '' then Break;
+    if WizardSilent then Exit;
+    if MsgBox(Result + #13#10#13#10 + 'Correct the issue, then choose Retry to check again.',
+      mbError, MB_RETRYCANCEL) <> IDRETRY then Exit;
+  until False;
+  RefreshIdentity := IsCoordinator and ((PreviousRole <> 'coordinator') or
+    (ReadStoredSetting('NodeName') <> GetNodeName('')) or
+    (ReadStoredSetting('CoordinatorIP') <> GetCoordinatorIP('')));
+  if ChangingRole then Result := RemovePreviousRole;
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
@@ -681,6 +856,7 @@ begin
       '" -CoordinatorIP "' + GetCoordinatorIP('') +
       '" -NodeName "' + GetNodeName('') +
       '" -InstallRoot "' + ExpandConstant('{app}') + '"' + CoordinatorPortArguments;
+    if RefreshIdentity then Params := Params + ' -RefreshIdentity';
   end
   else
   begin

@@ -151,7 +151,9 @@ export function Sharing({ control }: { control: Control }) {
         <small>Check the services to allow. Uncheck both to revoke access. Apply the full list and approve the Windows Firewall prompt.</small>
         {restart && <p className="callout">Changing chat mode restarts the router with the saved devices.</p>}
         {!setup.complete && <p className="callout">Save your access keys in Settings first.</p>}
-        {sharing.firewallUpdateRequired && <p role="status" className="callout">The ports changed. Apply sharing to update Windows Firewall for these clients.</p>}
+        {sharing.firewallUpdateRequired && <p role="status" className="callout">{sharing.identityReviewRequired
+          ? "Check the saved clients and enable LAN chat if needed. Apply these settings to resume automatic startup."
+          : "Network settings changed. Apply sharing to update Windows Firewall for these clients."}</p>}
         <div className="row"><button className="primary" type="button" disabled={(!draft && !sharing.firewallUpdateRequired) || Boolean(problem) || !setup.complete} onClick={apply}>Apply sharing &amp; firewall</button>
           {(draft || added.length > 0) && <button type="button" onClick={reset}>Cancel</button>}</div>
       </fieldset>

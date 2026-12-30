@@ -21,8 +21,14 @@ If compute is online but GPU readings are missing after changing groups:
    GPUmates Coordinator > Devices > Add worker. Check compute and monitoring.
 
 Use Forget saved AgentKey after PC1 changes its key or is replaced at the same
-IP. If needed, rerun Worker Setup with the new PC1 IP and current worker IP to
-update the two exact-IP firewall rules. Both worker windows must stay open.
+IP. To change PC1's address, stop both worker windows. Run Setup, select
+Keep my role and settings, and check Edit settings. Enter PC1's new IP and
+dashboard port, then verify the worker's own IP. Start both windows again.
+
+To make this worker a main PC, stop both windows, choose Change this PC's
+role in Setup and confirm this PC's own address and ports. The switch
+removes worker configuration, logs and the uninstalling user's AgentKey.
+Cached tensors remain on disk. Clear them before switching if needed.
 
 The complete GGUF model remains on PC1.
 When caching is enabled, the worker keeps its assigned tensor data
@@ -45,7 +51,7 @@ Start Menu shortcuts:
 * Open GPU Dashboard
 * Forget saved AgentKey
 
-Versions 0.4.1 and 0.4.2 use the same RPC protocol. Upgrade older PCs
+Versions 0.4.1 through 0.4.3 use the same RPC protocol. Upgrade older PCs
 before running jobs. The b10488 cache is left untouched.
-The RPC worker accepts only the main PC's IP. If it changes, rerun Setup on
-this worker. Use a trusted private LAN and never port-forward GPUmates ports.
+The RPC worker accepts only the main PC's IP. Use a trusted private LAN
+and never port-forward GPUmates ports.

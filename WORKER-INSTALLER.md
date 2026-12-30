@@ -13,15 +13,27 @@ shortcuts into one offline EXE.
 - a fixed/DHCP-reserved RFC1918 address for the worker and coordinator
 - the coordinator's GPUmates AgentKey for first telemetry start
 
-Workers on 0.4.1 can stay running during the main PC's 0.4.2 update.
-Upgrade workers older than 0.4.1 first for RPC compatibility.
+Workers on 0.4.1 and 0.4.2 remain compatible with 0.4.3. Upgrade workers
+older than 0.4.1 first for RPC compatibility.
 
 Close old RPC-worker and telemetry PowerShell windows before installing or
 upgrading. They otherwise occupy TCP `50052` and `9835`.
 
+## Update or repurpose a PC
+
+- **Keep my role and settings** updates a worker with its saved addresses,
+  dashboard port and cache preference. To connect to a different main PC,
+  check **Edit settings** in Setup and enter that PC's IP and
+  dashboard port.
+- **Change this PC's role** converts a former main PC to a GPU worker or
+  a worker to a main PC. Stop its current services first. Review the
+  [role change and data retention steps](UNIFIED-INSTALLER.md#change-this-pcs-role)
+  before confirming. A former main PC joining a cluster needs the new main
+  PC's AgentKey for monitoring.
+
 ## Install a worker
 
-1. Copy `dist\installer\GPUmates-Setup-0.4.2.exe` to the worker PC.
+1. Copy `dist\installer\GPUmates-Setup-0.4.3.exe` to the worker PC.
 2. Verify the adjacent SHA-256 file after transfer.
 3. Double-click the EXE normally; Setup requests Administrator permission.
 4. Choose **GPU Worker**, then enter a worker name, the coordinator/PC1 IPv4,
@@ -143,7 +155,7 @@ The RPC protocol remains experimental, unencrypted, and unauthenticated. Never
 port-forward its ports. The exact-IP firewall rule is the security boundary;
 telemetry additionally requires the AgentKey.
 
-Version `0.4.2` is not Authenticode-signed, so Windows SmartScreen may display
+Version `0.4.3` is not Authenticode-signed, so Windows SmartScreen may display
 **Unknown publisher**. Verify the SHA-256 checksum. A trusted code-signing
 certificate is needed before distributing this as a polished public installer.
 

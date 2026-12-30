@@ -90,7 +90,9 @@ function Workspace({ control }: { control: Control }) {
     <main className="wrap">
       {problem && <div role="alert" className="banner callout">Showing the last known state. {problem}</div>}
       {page !== "sharing" && status.sharing.firewallUpdateRequired && <div className="banner callout row between">
-        <strong>Apply sharing to update firewall access for the new ports.</strong>
+        <strong>{status.sharing.identityReviewRequired
+          ? "Automatic startup is paused. Check your worker addresses, then review sharing."
+          : "Network settings changed. Review sharing and update firewall access."}</strong>
         <button onClick={() => navigate("sharing")}>Review sharing<Icon name="arrow" /></button>
       </div>}
       {!problem && status.lastError && !notice?.error && !pending && <div className="banner callout">Last error · {status.lastError}</div>}

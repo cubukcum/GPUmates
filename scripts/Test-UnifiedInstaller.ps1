@@ -17,6 +17,10 @@ if ((Get-Content -LiteralPath "$($Setup.FullName).sha256" -Raw).Trim() -ne "$Has
 }
 Write-Host "[PASS] Windows installer version $Version and SHA-256 sidecar."
 
+foreach ($Guard in 'Test-CoordinatorInstallReady.ps1','Test-WorkerInstallReady.ps1','Test-GPUmatesRoleChange.ps1','Detect-WorkerIP.ps1') {
+    if (-not $Source.Contains(('\scripts\{0}"; Flags: dontcopy' -f $Guard))) { throw "Missing Setup check: $Guard" }
+}
+
 # Inspect both role manifests without elevating, installing or changing the firewall.
 $Launcher = Join-Path $Root 'dist\coordinator\GPUmates-Coordinator.exe'
 if ([Reflection.AssemblyName]::GetAssemblyName($Launcher).Version -ne [version]"$Version.0") {

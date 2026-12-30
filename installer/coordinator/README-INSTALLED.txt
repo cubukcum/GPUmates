@@ -9,8 +9,15 @@ same address from a bookmark while the Control Center is running. Use the
 shortcut again after clearing site data or restarting the Control Center.
 The page removes the token from the address and uses no session cookies.
 
-If you upgraded from 0.4.1, workers on 0.4.1 can stay on that version.
-Upgrade older workers to 0.4.2 before selecting them for inference.
+Workers on 0.4.1 and 0.4.2 remain compatible. Upgrade older workers first.
+
+Before updating this PC, finish any jobs, choose Stop all if needed and
+then Settings > Shut down Control Center. In unified Setup, choose Keep
+my role and settings. Check Edit settings if you need to change ports.
+To make this PC a GPU Worker instead, choose Change this PC's role.
+Enter the new main PC's address and dashboard port. Your old settings
+and protected keys stay on this PC. Copy any GGUF files you need on
+the new main PC separately.
 
 Open Devices to see the main PC and its workers. Select available chooses
 workers that answer on RPC, even when their monitoring service is down.

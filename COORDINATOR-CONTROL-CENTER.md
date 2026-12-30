@@ -8,8 +8,8 @@ GGUF models and coordinates inference.
 
 | Computer role | What to install | What it does |
 | --- | --- | --- |
-| PC1 coordinator | `GPUmates-Setup-0.4.2.exe` -> **Main PC / Coordinator** | Uses PC1's GPU, manages workers, models, chat sharing, and the node dashboard |
-| PC2 and additional GPU workers | `GPUmates-Setup-0.4.2.exe` -> **GPU Worker** | Contributes a GPU over RPC and publishes read-only telemetry |
+| PC1 coordinator | `GPUmates-Setup-0.4.3.exe` -> **Main PC / Coordinator** | Uses PC1's GPU, manages workers, models, chat sharing, and the node dashboard |
+| PC2 and additional GPU workers | `GPUmates-Setup-0.4.3.exe` -> **GPU Worker** | Contributes a GPU over RPC and publishes read-only telemetry |
 | Browser-only client | Nothing | Opens PC1's shared chat or node-dashboard URL after its exact IP is allowed |
 
 A worker PC may also be a browser client. Its IP must still be included in the
@@ -17,8 +17,11 @@ appropriate client list. Do not add a browser-only PC to the GPU worker list.
 Do not choose the Worker role on PC1: the coordinator already uses PC1's GPU
 directly, including when no remote worker is selected.
 
-If your cluster runs 0.4.1, [update only PC1 to 0.4.2](UNIFIED-INSTALLER.md#update-an-existing-unified-installation-to-042).
-Workers on 0.4.1 can stay running. Upgrade older workers first.
+To update PC1, finish any jobs, choose **Devices → Stop all** if needed, then
+**Settings → Shut down Control Center**. Run Setup and choose **Keep my role
+and settings**. Workers on 0.4.1 and 0.4.2 remain compatible. To make a
+former main PC contribute its GPU to PC1, [change its role](UNIFIED-INSTALLER.md#change-this-pcs-role)
+on that computer.
 
 ## Install on PC1
 
@@ -26,9 +29,10 @@ Setup lets you choose separate chat/API, dashboard, and Control Center ports
 (defaults 8080, 8090, and 8091). It rejects ports already in use before
 installation; go back and choose another port if needed. The launcher opens
 the selected Control Center port automatically. The URLs below assume defaults.
-To change ports later, close GPUmates and rerun Setup, then apply **Sharing**
-again so Windows Firewall uses the new ports. Sharing grants access only to the
-client IPs you list; the Control Center remains on loopback.
+To change ports later, close GPUmates, choose **Keep my role and settings**
+and check **Edit settings** in Setup. Apply **Sharing** again so Windows
+Firewall uses the new ports. Sharing grants access only to the client IPs
+you list. The Control Center stays on loopback.
 
 Before setup, keep PC1 on a DHCP-reserved or static private IPv4 address and
 close older GPUmates router, dashboard, or Control Center processes that may be
@@ -41,7 +45,7 @@ GGUF model files.
 1. Keep the installer beside its `.sha256` file and verify that file after any
    transfer. This preview is not Authenticode-signed, so SmartScreen may show
    **Unknown publisher**.
-2. Run `GPUmates-Setup-0.4.2.exe` on PC1, approve the setup UAC prompt, and
+2. Run `GPUmates-Setup-0.4.3.exe` on PC1, approve the setup UAC prompt, and
    choose **Main PC / Coordinator**. Setup writes the application under
    `C:\Program Files`.
 3. Leave **Open GPUmates Coordinator now** selected, or later use **Start menu →

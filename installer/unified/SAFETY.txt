@@ -1,14 +1,19 @@
 GPUmates unified setup - private LAN safety
 ============================================
 
-Upgrading from 0.4.1? Update only the main PC. Workers on 0.4.1 can
-stay running. Finish any jobs, choose Stop all on the main PC, then
-Settings > Shut down Control Center. Keep the same role, folder,
-IP addresses and ports in Setup.
+Updating this PC? Finish any jobs first. On a main PC choose Stop all,
+then Settings > Shut down Control Center. On a worker close both windows.
 
-Workers older than 0.4.1 use an incompatible RPC protocol. Close both
-windows on each older worker and update it to 0.4.2 before updating the
-main PC. Restart Windows if a required port is still in use.
+* Keep my role and settings updates this PC with its saved settings.
+  Check Edit settings to change addresses, ports or cache preferences.
+* Change this PC's role lets you switch between Main PC and GPU Worker.
+  After confirmation, Setup uninstalls the current role and installs the
+  new one. Main PC settings and protected keys stay on this PC. Removing a
+  worker clears its configuration, logs and the uninstalling user's saved
+  AgentKey. Setup does not transfer models, keys or cached tensors to other PCs.
+
+Versions 0.4.1 through 0.4.3 use the same RPC protocol. Update older
+PCs before running jobs.
 
 Setup installs exactly one role on this computer.
 
@@ -30,7 +35,7 @@ model loads faster. Raw model tensor data can use several gigabytes and remains
 on that worker after unload/restart until its owner clears it. Clearing the
 cache option disables future use but does not delete existing files; use
 GPUmates Worker Cache Settings to clear the current cache explicitly.
-Older b10488 cache files remain separate and are never loaded by 0.4.2.
+Older b10488 cache files remain separate and are never loaded by 0.4.3.
 
 This preview installer is not Authenticode-signed. Verify its adjacent SHA-256
 sidecar before accepting a SmartScreen "Unknown publisher" warning.

@@ -5,10 +5,11 @@
 Run a GGUF model on a Windows 11 main PC with optional NVIDIA GPU workers
 on the same trusted LAN. One offline installer supports both roles.
 
-**Upgrading from 0.4.1?** [Update only the main PC to 0.4.2](UNIFIED-INSTALLER.md#update-an-existing-unified-installation-to-042)
-so you can refresh and reopen the Control Center tab. Workers on 0.4.1 can
-stay running. Update older workers first. Verify the installer checksum
-and read the [security notes](scripts/security/README.md) before starting the cluster.
+**Updating an existing PC?** Setup 0.4.3 defaults to **Keep my role and settings**.
+To turn a former main PC into a GPU worker or promote a worker to main PC,
+choose **Change this PC's role** on that computer. [Review what changes](UNIFIED-INSTALLER.md#change-this-pcs-role)
+before confirming. Verify the installer checksum and read the
+[security notes](scripts/security/README.md) before starting the cluster.
 
 In **Devices**, choose **Select available** to include workers whose RPC
 ports answer, or **Main PC only** to run locally. **Troubleshoot** shows how
@@ -46,7 +47,7 @@ and `checksums.sha256`.
 The recommended operator path for every Windows GPU PC is one offline setup:
 
 ```text
-dist\installer\GPUmates-Setup-0.4.2.exe
+dist\installer\GPUmates-Setup-0.4.3.exe
 ```
 
 On PC1 choose **Main PC / Coordinator**. On PC2 and every additional GPU
@@ -102,7 +103,7 @@ reference.
 
 ### 1. Check GPU PC versions
 
-Use GPUmates-Setup-0.4.2.exe for new installations. Versions 0.4.1 and 0.4.2
+Use GPUmates-Setup-0.4.3.exe for new installations. Versions 0.4.1 through 0.4.3
 use the same RPC protocol. Older PCs need an update. Follow the
 [upgrade and build instructions](UNIFIED-INSTALLER.md). For a manual source
 build use the entire checkout with its pinned chat files and the native

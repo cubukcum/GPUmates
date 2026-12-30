@@ -1,8 +1,9 @@
 # GPUmates unified Windows installer
 
-`GPUmates-Setup-0.4.2.exe` is the offline installer for Windows 11 GPU PCs.
-If your cluster already runs 0.4.1, [update only the main PC](#update-an-existing-unified-installation-to-042).
-Choose one role per computer.
+`GPUmates-Setup-0.4.3.exe` is the offline installer for Windows 11 GPU PCs.
+On an existing unified installation, choose [Keep my role and settings](#keep-my-role-and-settings)
+or [Change this PC's role](#change-this-pcs-role). For a fresh install,
+choose one role per computer.
 
 | Role | Install it on | Purpose |
 | --- | --- | --- |
@@ -21,7 +22,7 @@ A browser-only client installs nothing.
 - Close existing GPUmates, llama-server, RPC-worker, and telemetry windows
   on the PC you are updating.
 - Keep the EXE beside its `.sha256` file and verify it after copying. Version
-  0.4.2 is not Authenticode-signed, so SmartScreen may show **Unknown
+  0.4.3 is not Authenticode-signed, so SmartScreen may show **Unknown
   publisher**.
 - If either older standalone GPUmates Coordinator or Worker package is
   installed, uninstall it first. Unified Setup deliberately blocks mixed
@@ -30,7 +31,7 @@ A browser-only client installs nothing.
 
 ## Install PC1
 
-1. Run `GPUmates-Setup-0.4.2.exe`, approve UAC, and choose **Main PC /
+1. Run `GPUmates-Setup-0.4.3.exe`, approve UAC, and choose **Main PC /
    Coordinator**.
 2. Confirm PC1's name and its reserved private IPv4 address.
    Choose three different free TCP ports from 1024 to 65535, or keep the
@@ -52,7 +53,7 @@ Setup does not include GGUF files.
 
 ## Install PC2 and later workers
 
-1. Copy the same `GPUmates-Setup-0.4.2.exe` and checksum sidecar to the worker.
+1. Copy the same `GPUmates-Setup-0.4.3.exe` and checksum sidecar to the worker.
 2. Run Setup, approve UAC, and choose **GPU Worker**.
 3. Enter a unique worker name, PC1's private IPv4, and this worker's detected
    private IPv4. Use PC1's dashboard port (8090 by default).
@@ -97,65 +98,90 @@ dashboard card.
 
 ## Upgrade, change role, and uninstall
 
-### Update an existing unified installation to 0.4.2
+Finish any jobs and stop GPUmates on the PC you are updating.
 
-**From 0.4.1, update only the main PC.** Workers on 0.4.1 can keep running.
-The update fixes Control Center refresh and tab reopening.
+- On a **main PC**, choose **Devices → Stop all** if services are running,
+  then **Settings → Shut down Control Center**. Closing the tab leaves it
+  running. If the old page says **Control Center offline**, open **GPUmates
+  Coordinator** from Start to reconnect.
+- On a **worker**, close the RPC and telemetry windows.
 
-1. Finish any jobs. If the old page says **Control Center offline**, open
-   **GPUmates Coordinator** from Start to reconnect. Choose **Devices → Stop all**
-   if services are running, then **Settings → Shut down Control Center**.
-   Closing the tab leaves the controller running. If you cannot reconnect,
-   restart Windows on PC1 and leave GPUmates closed.
-2. **Only for workers older than 0.4.1**, close both worker windows and run
-   `GPUmates-Setup-0.4.2.exe` on those workers first. Keep the role, folder,
-   name, addresses and cache choice. Match PC1's dashboard port. Start each
-   updated worker and enter PC1's AgentKey if telemetry prompts for it.
-3. Run `GPUmates-Setup-0.4.2.exe` on PC1. Keep **Main PC / Coordinator**,
-   the same Windows account, folder, name, IP and ports. Open **GPUmates
-   Coordinator** from Start and check your saved keys in **Settings** and
-   library in **Models**. If you changed the ports, apply **Sharing** again.
-4. In **Devices**, choose **Select available**, then **Start all**. If the router
-   started automatically with a different selection, choose **Restart router**
-   after reviewing the change. Load the model again in **Models**.
+If you cannot stop an old process, restart Windows on that PC and leave
+GPUmates closed. Run `GPUmates-Setup-0.4.3.exe` and approve UAC.
+
+### Keep my role and settings
+
+This default updates the current role. Setup reuses saved settings and skips
+the name, address, port and cache pages when the settings are valid. If the
+saved local IP is no longer assigned to this PC, review the address in Setup.
+Check **Edit settings** to change a name, address, port or worker cache choice
+without switching roles. An older worker with no saved cache choice starts
+with caching disabled.
+
+Use the same Windows account to reopen GPUmates. On the main PC, check
+**Settings** for saved keys and **Models** for the library. If you changed
+ports, apply **Sharing** again and update the dashboard port on the workers.
+If you changed the main PC's identity or switched back to Main PC, review
+the saved clients in **Sharing**. Re-enable LAN chat if needed and choose
+**Apply sharing & firewall** before clients reconnect. With saved devices
+or sharing permissions, automatic startup pauses until you finish this review.
+Start both windows on each worker you want to use. Review your selection in
+**Devices**, choose **Start all** and load the model again in **Models**.
 
 Use **Troubleshoot** for an offline worker. On that PC, open **GPUmates Worker
 Status** and enter **S** to start missing services. Enter **R** to refresh.
 **Main PC only** lets you keep working while all remote PCs are offline.
 
-Run a newer unified Setup and keep the same role to upgrade. Setup remembers
-the role, node name, network addresses, selected Coordinator ports, the Worker's
-dashboard port, and any cache choice saved by version
-0.3.1 or later. A legacy upgrade with no saved cache choice starts unchecked
-so persistent storage is not enabled silently. Changing a computer between
-Coordinator and Worker requires uninstalling GPUmates first; Setup refuses an
-in-place role switch.
+### Change this PC's role
 
-Coordinator writable state and DPAPI secrets live under
-`%LOCALAPPDATA%\GPUmates\Coordinator` and are retained by uninstall. Worker
-configuration and logs under `%ProgramData%\GPUmates\Worker` are removed by
-uninstall. Tensor files under
-`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc` are retained so
-an uninstall cannot silently destroy model data; use **GPUmates Worker Cache
-Settings** to clear them first. Use **Forget saved AgentKey** before uninstall
-if other Windows accounts also ran worker telemetry.
+Choose this option on the PC that will change roles. Review the new network
+settings and [what the old uninstaller removes](#what-stays-on-this-pc)
+before confirming. Setup runs the previous unified uninstaller and then
+installs the new role. You can leave the other PCs installed.
 
-GPUmates processes are foreground applications, not Windows services. Firewall
-rules persist, but the Coordinator and Worker applications must be opened again
-after Windows restarts.
+| Change | In Setup | After Setup |
+| --- | --- | --- |
+| Main PC → GPU Worker | Enter the new main PC's private IPv4 and dashboard port. Verify this worker's own name and private IPv4. | Start the worker, enter the new main PC's AgentKey when prompted and leave both windows open. On the new main PC, choose **Devices → Add worker**. |
+| GPU Worker → Main PC | Verify this PC's own private IPv4 and choose the chat, dashboard and Control Center ports. | Open **GPUmates Coordinator**. Review saved keys, devices, models and sharing, or [set up PC1](#install-pc1) on first use. Update each worker's main PC address and dashboard port. |
+
+Setup does not move models or keys between PCs. Copy any needed GGUF files
+to the new main PC separately and register them in **Models**. If a listed
+worker became a main PC, remove its old entry under **Devices** on the
+previous coordinator.
+
+If the new installation fails after the old role has been removed, resolve
+the error shown in Setup and rerun the installer. Select the intended role
+on the fresh installation screen.
+
+### What stays on this PC
+
+Changing roles and uninstalling use the same cleanup for the previous role.
+
+- **Main PC** keeps per-user settings, model presets and protected keys in
+  `%LOCALAPPDATA%\GPUmates\Coordinator`. Keep this folder private. If you
+  switch back later, check these settings before starting services.
+- **GPU Worker** removes configuration and logs in
+  `%ProgramData%\GPUmates\Worker` and the saved AgentKey for the Windows
+  account running the uninstaller. Other accounts should use **Forget saved
+  AgentKey** before the switch. Cached tensors stay on disk under
+  `%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc`. To remove them,
+  use **GPUmates Worker Cache Settings → Clear cache** before switching.
 
 ## Silent installation
+
+Silent setup supports fresh installs and updates that keep the current role.
+Use the interactive wizard to change roles.
 
 Coordinator, with explicit values recommended:
 
 ```powershell
-.\GPUmates-Setup-0.4.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
+.\GPUmates-Setup-0.4.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
 ```
 
 Worker requires all four role/network parameters:
 
 ```powershell
-.\GPUmates-Setup-0.4.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
+.\GPUmates-Setup-0.4.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
 ```
 
 Use `/CACHE=0` to opt out of persistent worker tensor caching.
@@ -170,7 +196,7 @@ required so persistent model-data storage is always an explicit choice.
 
 ## Security
 
-Versions 0.4.1 and 0.4.2 share the b13810 RPC protocol and worker cache.
+Versions 0.4.1 through 0.4.3 share the b13810 RPC protocol and worker cache.
 Upgrade older PCs before resuming jobs. Workers upgrading from b10488
 rebuild their cache on the first load. The old files stay in their original
 directory and can still occupy disk space.
@@ -200,13 +226,17 @@ pnpm --dir dashboard run lint
 & '.\scripts\Test-ControlCenterDevices.ps1'
 & '.\scripts\Test-ControlCenterApi.ps1'
 & '.\scripts\Test-WorkerManagement.ps1'
+& '.\scripts\Test-RoleChangeSafety.ps1'
+& '.\scripts\Test-CoordinatorIdentity.ps1'
+& '.\scripts\Test-SetupChoices.ps1'
 & '.\scripts\Test-PrepareGPUmatesChatUi.ps1'
 & '.\scripts\Test-ChatTelemetryCors.ps1'
 & '.\installer\unified\Build-UnifiedInstaller.ps1'
 & '.\scripts\Test-UnifiedInstaller.ps1'
 ```
 
-The installer scripts audit both full dependency graphs, compare the live
+The unified builder also tests the wizard choices and role checks with
+simulated installations. The installer scripts audit both full dependency graphs, compare the live
 NVD feed with the review table, query OSV, verify the native manifest and
 chat assets, then rebuild both dashboard interfaces from the frozen lockfile.
 A failed check blocks packaging. Keep using the wrapper script so the gates

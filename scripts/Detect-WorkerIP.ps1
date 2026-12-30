@@ -1,5 +1,8 @@
 [CmdletBinding()]
-param([Parameter(Mandatory)][string]$OutputPath)
+param(
+    [Parameter(Mandatory)][string]$OutputPath,
+    [string]$PreferredIP
+)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -15,6 +18,20 @@ function Test-PrivateIPv4Text {
     return $Bytes[0] -eq 10 -or
         ($Bytes[0] -eq 172 -and $Bytes[1] -ge 16 -and $Bytes[1] -le 31) -or
         ($Bytes[0] -eq 192 -and $Bytes[1] -eq 168)
+}
+
+# Preserve an assigned address even on a secondary adapter. Never trust a
+# previous install's address after DHCP, adapter or network changes.
+if ($PreferredIP -and (Test-PrivateIPv4Text -Text $PreferredIP)) {
+    foreach ($Adapter in [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces()) {
+        if ($Adapter.OperationalStatus -ne 'Up') { continue }
+        foreach ($Unicast in $Adapter.GetIPProperties().UnicastAddresses) {
+            if ($Unicast.Address.IPAddressToString -eq $PreferredIP) {
+                [IO.File]::WriteAllText([IO.Path]::GetFullPath($OutputPath), $PreferredIP)
+                return
+            }
+        }
+    }
 }
 
 $Candidates = @()

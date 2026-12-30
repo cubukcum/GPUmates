@@ -405,6 +405,7 @@ function Get-ControlConfiguration {
             lanChatEnabled     = [bool](Get-ObjectProperty -InputObject $RawSharing -Name 'lanChatEnabled' -DefaultValue $false)
             chatClientIps      = @($ChatClients)
             dashboardClientIps = @($DashboardClients)
+            identityReviewRequired = [bool](Get-ObjectProperty -InputObject $RawSharing -Name 'identityReviewRequired' -DefaultValue $false)
             appliedRouterPort  = [int](Get-ObjectProperty -InputObject $RawSharing -Name 'appliedRouterPort' -DefaultValue 8080)
             appliedDashboardPort = [int](Get-ObjectProperty -InputObject $RawSharing -Name 'appliedDashboardPort' -DefaultValue 8090)
         }
@@ -420,6 +421,42 @@ function Get-ControlConfiguration {
 function Save-ControlConfiguration {
     param([Parameter(Mandatory)][object]$Configuration)
     Write-JsonAtomic -Path $script:ControlConfigPath -Value $Configuration
+}
+
+function Sync-CoordinatorIdentity {
+    $SeedPath = Join-Path $script:ProjectRoot 'config\telemetry-nodes.json'
+    if (-not (Test-Path -LiteralPath $SeedPath -PathType Leaf)) { return }
+    $Seed = Get-Content -LiteralPath $SeedPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $Revision = Get-ObjectProperty -InputObject $Seed -Name 'identityRevision'
+    if (-not $Revision) { return }
+    $Nodes = Read-NodeConfiguration
+    if ((Get-ObjectProperty -InputObject $Nodes -Name 'identityRevision') -eq $Revision) { return }
+
+    $Local = @($Nodes.nodes | Where-Object { Get-ObjectProperty -InputObject $_ -Name 'local' })
+    if ($Local.Count -ne 1 -or $Seed.nodes.Count -ne 1 -or $Seed.nodes[0].role -ne 'coordinator') {
+        throw 'The saved configuration and Setup must each have one local coordinator.'
+    }
+    $Configuration = Get-ControlConfiguration -NodeConfiguration $Nodes
+    $NewIP = Get-CoordinatorIPText -Configuration $Seed
+    $Self = @($Configuration.coordinatorIP, $NewIP)
+    $Configuration.coordinatorIP = $NewIP
+    $Configuration.selectedWorkerIps = @($Configuration.selectedWorkerIps | Where-Object { $_ -ne $NewIP })
+    # Previously approved client IPs may now identify different machines.
+    # Keep them for review but don't resume LAN access until Sharing is applied.
+    $Sharing = $Configuration.sharing
+    $Sharing.identityReviewRequired = $Sharing.identityReviewRequired -or $Nodes.nodes.Count -gt 1 -or $Sharing.lanChatEnabled -or
+        $Sharing.chatClientIps.Count -gt 0 -or $Sharing.dashboardClientIps.Count -gt 0
+    $Sharing.lanChatEnabled = $false
+    $Sharing.chatClientIps = @($Sharing.chatClientIps | Where-Object { $_ -notin $Self })
+    $Sharing.dashboardClientIps = @($Sharing.dashboardClientIps | Where-Object { $_ -notin $Self })
+    $Local[0].name = $Seed.nodes[0].name
+    $Local[0].host = '127.0.0.1'
+    $Local[0] | Add-Member -NotePropertyName displayIp -NotePropertyValue $NewIP -Force
+    $Nodes.dashboard.allowedClientIps = @($NewIP)
+    $Nodes | Add-Member -NotePropertyName identityRevision -NotePropertyValue $Revision -Force
+    # Commit the revision last so an interrupted launch safely retries it.
+    Write-JsonAtomic -Path $script:ControlConfigPath -Value $Configuration -Backup
+    Write-JsonAtomic -Path $script:NodeConfigPath -Value $Nodes -Backup
 }
 
 function Initialize-ControlData {
@@ -1796,6 +1833,7 @@ function Apply-SharingConfiguration {
     }
 
     $Configuration.sharing.lanChatEnabled = $Enabled
+    $Configuration.sharing.identityReviewRequired = $false
     $Configuration.sharing.chatClientIps = @($ChatClients)
     $Configuration.sharing.dashboardClientIps = @($DashboardClients)
     $Configuration.sharing.appliedRouterPort = $script:NetworkConfiguration.routerPort
@@ -2034,7 +2072,9 @@ function Get-ControlStatus {
             lanAccess          = [bool]$Configuration.sharing.lanChatEnabled
             chatClientIps      = @($Configuration.sharing.chatClientIps)
             dashboardClientIps = @($Configuration.sharing.dashboardClientIps)
-            firewallUpdateRequired = $Configuration.sharing.appliedRouterPort -ne $script:NetworkConfiguration.routerPort -or
+            identityReviewRequired = $Configuration.sharing.identityReviewRequired
+            firewallUpdateRequired = $Configuration.sharing.identityReviewRequired -or
+                $Configuration.sharing.appliedRouterPort -ne $script:NetworkConfiguration.routerPort -or
                 $Configuration.sharing.appliedDashboardPort -ne $script:NetworkConfiguration.dashboardPort
         }
         settings      = [pscustomobject][ordered]@{
@@ -2289,10 +2329,22 @@ function Read-ControlJsonBody {
     return $Request.bodyText | ConvertFrom-Json -ErrorAction Stop
 }
 
-# Refresh the per-user copy after Setup changes the installation's ports.
-$StartupConfiguration = Get-ControlConfiguration
-Set-DashboardLlamaConfiguration -LanChatEnabled $StartupConfiguration.sharing.lanChatEnabled `
-    -DashboardClientIps @($StartupConfiguration.sharing.dashboardClientIps)
+function Initialize-CoordinatorNetwork {
+    # Refresh the per-user copy after Setup changes the local identity or ports.
+    Sync-CoordinatorIdentity
+    $Sharing = (Get-ControlConfiguration).sharing
+    if ($Sharing.identityReviewRequired) { $Sharing.dashboardClientIps = @() }
+    Set-DashboardLlamaConfiguration -LanChatEnabled $Sharing.lanChatEnabled `
+        -DashboardClientIps @($Sharing.dashboardClientIps)
+}
+function Start-AutomaticServices {
+    $AutoConfiguration = Get-ControlConfiguration
+    # A returning Main PC may be on a different LAN with old worker addresses.
+    if ($AutoConfiguration.sharing.identityReviewRequired) { return }
+    if ($AutoConfiguration.settings.autoStartDashboard) { Start-DashboardService }
+    if ($AutoConfiguration.settings.autoStartRouter) { Start-RouterService -WorkerIps $null }
+}
+Initialize-CoordinatorNetwork
 
 $IdentitySid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value -replace '[^A-Za-z0-9_-]', '_'
 $MutexCreated = $false
@@ -2313,13 +2365,7 @@ try {
 
     if (-not $SkipAutoStart) {
         try {
-            $AutoConfiguration = Get-ControlConfiguration
-            if ($AutoConfiguration.settings.autoStartDashboard) {
-                Start-DashboardService
-            }
-            if ($AutoConfiguration.settings.autoStartRouter) {
-                Start-RouterService -WorkerIps $null
-            }
+            Start-AutomaticServices
         }
         catch {
             $script:LastError = "Automatic startup did not complete: $($_.Exception.Message)"

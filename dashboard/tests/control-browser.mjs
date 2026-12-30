@@ -68,7 +68,7 @@ async function main() {
         case "api/v1/router/stop": Object.assign(router, { running: false, workerIps: null, url: null }); break;
         case "api/v1/sharing/apply":
           assert.deepEqual(Object.keys(body).sort(), ["chatClientIps", "dashboardClientIps", "enabled"]);
-          state.sharing = { ...body, firewallUpdateRequired: false };
+          state.sharing = { ...body, firewallUpdateRequired: false, identityReviewRequired: false };
           break;
         case "api/v1/secrets/save": assert.equal(new Set(Object.values(body)).size, 3); state.setup.complete = true; break;
         default: throw new Error(file);
@@ -164,9 +164,19 @@ async function main() {
     await page.getByRole("columnheader", { name: /Chat.*18080/ }).waitFor();
     await page.getByRole("columnheader", { name: /Dashboard.*18090/ }).waitFor();
     await click("Apply sharing & firewall");
-    await page.getByText("The ports changed.", { exact: false }).waitFor({ state: "hidden" });
+    await page.getByText("Network settings changed.", { exact: false }).waitFor({ state: "hidden" });
     assert.ok(await button("Apply sharing & firewall").isDisabled());
     assert.equal(state.sharing.firewallUpdateRequired, false);
+    state.sharing.firewallUpdateRequired = true;
+    state.sharing.identityReviewRequired = true;
+    await click("Devices");
+    await click("Refresh device status");
+    await page.getByText("Automatic startup is paused.", { exact: false }).waitFor();
+    await click("Review sharing");
+    await page.getByText("Check the saved clients", { exact: false }).waitFor();
+    await click("Apply sharing & firewall");
+    await page.getByText("Check the saved clients", { exact: false }).waitFor({ state: "hidden" });
+    assert.equal(state.sharing.identityReviewRequired, false);
     assert.deepEqual(state.sharing.dashboardClientIps, ["192.168.1.11"]);
     await page.getByLabel("Dashboard for 192.168.1.11").uncheck();
     await click("Apply sharing & firewall");

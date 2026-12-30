@@ -46,6 +46,11 @@ else {
     if (-not (Test-Path -LiteralPath $Compiler -PathType Leaf)) { throw 'CompilerPath must point to ISCC.exe.' }
 }
 
+# Run the role-change checks against fixtures before packaging the elevated wizard.
+& (Join-Path $ProjectRoot 'scripts\Test-RoleChangeSafety.ps1')
+& (Join-Path $ProjectRoot 'scripts\Test-CoordinatorIdentity.ps1')
+& (Join-Path $ProjectRoot 'scripts\Test-SetupChoices.ps1') -CompilerPath $Compiler
+
 $VersionMatch = Select-String -LiteralPath $InstallerSource -Pattern '^#define\s+AppVersion\s+"([^"]+)"$' | Select-Object -First 1
 if ($null -eq $VersionMatch) { throw 'Could not read AppVersion from GPUmatesUnified.iss.' }
 $AppVersion = $VersionMatch.Matches[0].Groups[1].Value

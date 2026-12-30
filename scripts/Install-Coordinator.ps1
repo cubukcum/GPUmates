@@ -5,7 +5,8 @@ param(
     [Parameter(Mandatory)][string]$InstallRoot,
     [ValidateRange(1024, 65535)][int]$RouterPort = 8080,
     [ValidateRange(1024, 65535)][int]$DashboardPort = 8090,
-    [ValidateRange(1024, 65535)][int]$ControlPort = 8091
+    [ValidateRange(1024, 65535)][int]$ControlPort = 8091,
+    [switch]$RefreshIdentity
 )
 
 Set-StrictMode -Version Latest
@@ -77,6 +78,28 @@ $NodeConfiguration = [pscustomobject][ordered]@{
         enabled = $true
         baseUrl = "http://127.0.0.1:$RouterPort"
     }
+}
+# Setup runs elevated. Let each Windows user apply an explicit identity
+# change to their own profile on their next Control Center launch.
+$Revision = $null
+if ($PSBoundParameters['RefreshIdentity']) {
+    $Revision = [Guid]::NewGuid().ToString('N')
+}
+elseif (Test-Path -LiteralPath $NodeConfigPath -PathType Leaf) {
+    # An ordinary update can occur before every user has opened the new role.
+    try {
+        $Previous = Get-Content -LiteralPath $NodeConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
+        if ($Previous.PSObject.Properties['identityRevision'] -and $Previous.identityRevision -match '^[0-9a-f]{32}$' -and
+            $Previous.nodes[0].name -ceq $NodeName.Trim() -and $Previous.nodes[0].displayIp -eq $CoordinatorAddress) {
+            $Revision = $Previous.identityRevision
+        }
+    }
+    catch {
+        Write-Warning 'Setup could not read the previous installation seed. The new seed will leave existing user profiles unchanged.'
+    }
+}
+if ($Revision) {
+    $NodeConfiguration | Add-Member -NotePropertyName identityRevision -NotePropertyValue $Revision
 }
 $NodeJson = $NodeConfiguration | ConvertTo-Json -Depth 12
 [IO.File]::WriteAllText(

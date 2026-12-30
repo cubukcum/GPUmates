@@ -17,7 +17,7 @@ export type Model = {
   sizeBytes?: number | null;
   status?: string | null;
 };
-export type Sharing = { enabled: boolean; chatClientIps: string[]; dashboardClientIps: string[]; firewallUpdateRequired?: boolean };
+export type Sharing = { enabled: boolean; chatClientIps: string[]; dashboardClientIps: string[]; firewallUpdateRequired?: boolean; identityReviewRequired?: boolean };
 export type Settings = {
   routerPort: number;
   dashboardPort: number;
