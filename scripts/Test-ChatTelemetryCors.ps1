@@ -4,6 +4,15 @@ param()
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
+# Run the test servers in the same host as the installed dashboard and worker.
+# PowerShell 7 can hang closing a job pipe after the blocking listener exits.
+if ($PSVersionTable.PSEdition -eq 'Core' -and $IsWindows) {
+    $WindowsPowerShell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+    & $WindowsPowerShell -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File $PSCommandPath
+    if ($LASTEXITCODE -ne 0) { throw 'Chat telemetry CORS checks failed.' }
+    return
+}
+
 function Assert-Test {
     param([bool]$Condition, [string]$Message)
     if (-not $Condition) { throw $Message }
