@@ -28,7 +28,7 @@ SOFTWARE.
 
 Source and license: https://github.com/ggml-org/llama.cpp
 
-GPUmates 0.4.1 builds the server and RPC components from b13810 with
+GPUmates 0.4.2 builds the server and RPC components from b13810 with
 coordinator address filtering and code from these upstream pull requests.
 https://github.com/ggml-org/llama.cpp/pull/35110
 https://github.com/ggml-org/llama.cpp/pull/34572

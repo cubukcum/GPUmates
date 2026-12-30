@@ -5,7 +5,8 @@ GPUmates llama.cpp RPC cluster.
 
 ## Recommended no-PowerShell path
 
-Use the same `GPUmates-Setup-0.4.1.exe` on every new GPU PC:
+Use `GPUmates-Setup-0.4.2.exe` on each new GPU PC. Existing 0.4.1 workers
+remain compatible. Upgrade older workers before running jobs.
 
 1. Reserve a unique private IPv4 address for the new PC in the router/DHCP
    settings. Keep PC1 at `172.25.50.14`; for example, PC2 may use

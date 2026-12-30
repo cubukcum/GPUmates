@@ -45,6 +45,7 @@ Start Menu shortcuts:
 * Open GPU Dashboard
 * Forget saved AgentKey
 
-Use version 0.4.1 on every GPU PC. The b10488 cache is left untouched.
+Versions 0.4.1 and 0.4.2 use the same RPC protocol. Upgrade older PCs
+before running jobs. The b10488 cache is left untouched.
 The RPC worker accepts only the main PC's IP. If it changes, rerun Setup on
 this worker. Use a trusted private LAN and never port-forward GPUmates ports.

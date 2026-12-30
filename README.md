@@ -1,14 +1,14 @@
 # GPUmates for Windows
 
-[Download GPUmates 0.4.1 for Windows x64](https://github.com/cubukcum/GPUmates/releases/tag/v0.4.1)
+[Download GPUmates for Windows x64](https://github.com/cubukcum/GPUmates/releases/latest)
 
 Run a GGUF model on a Windows 11 main PC with optional NVIDIA GPU workers
-on the same trusted LAN. [Update existing PCs](UNIFIED-INSTALLER.md#update-an-existing-unified-installation-to-041)
-with the same offline installer for both roles.
+on the same trusted LAN. One offline installer supports both roles.
 
-Update every worker and the main PC together. This release changes the RPC
-protocol. Verify the installer checksum and read the [security notes](scripts/security/README.md)
-before starting the cluster.
+**Upgrading from 0.4.1?** [Update only the main PC to 0.4.2](UNIFIED-INSTALLER.md#update-an-existing-unified-installation-to-042)
+so you can refresh and reopen the Control Center tab. Workers on 0.4.1 can
+stay running. Update older workers first. Verify the installer checksum
+and read the [security notes](scripts/security/README.md) before starting the cluster.
 
 In **Devices**, choose **Select available** to include workers whose RPC
 ports answer, or **Main PC only** to run locally. **Troubleshoot** shows how
@@ -46,7 +46,7 @@ and `checksums.sha256`.
 The recommended operator path for every Windows GPU PC is one offline setup:
 
 ```text
-dist\installer\GPUmates-Setup-0.4.1.exe
+dist\installer\GPUmates-Setup-0.4.2.exe
 ```
 
 On PC1 choose **Main PC / Coordinator**. On PC2 and every additional GPU
@@ -60,9 +60,9 @@ approval, then open **GPUmates Coordinator** from the Start menu or optional
 desktop shortcut. It opens the PC1-only administration page at
 <http://127.0.0.1:8091/>. On first run, generate and save the separate Agent,
 Dashboard, and Llama API keys before starting the router or dashboard.
-Open this page through the shortcut rather than a bookmark: the launcher
-delivers its encrypted per-user, per-session browser token without exposing it
-from an unauthenticated HTTP response.
+Use the shortcut once per browser profile each time the Control Center
+starts. With site storage enabled you can refresh the page or reopen the same
+address from a bookmark for as long as the Control Center is running.
 
 Daily operation needs no PowerShell: start the visible worker windows on each
 selected worker, open the Coordinator shortcut on PC1, check RPC and telemetry
@@ -100,10 +100,10 @@ reference.
 
 ## First trial
 
-### 1. Update the GPU PCs together
+### 1. Check GPU PC versions
 
-Use GPUmates-Setup-0.4.1.exe on every GPU PC. The worker and main PC must
-use the same protocol. The old cache remains separate. Follow the
+Use GPUmates-Setup-0.4.2.exe for new installations. Versions 0.4.1 and 0.4.2
+use the same RPC protocol. Older PCs need an update. Follow the
 [upgrade and build instructions](UNIFIED-INSTALLER.md). For a manual source
 build use the entire checkout with its pinned chat files and the native
 build tools listed there. Keep the generated runtime manifest beside the

@@ -1,4 +1,4 @@
-#define AppVersion "0.4.1"
+#define AppVersion "0.4.2"
 #define ProjectRoot "..\.."
 
 [Setup]
@@ -48,6 +48,7 @@ Type: files; Name: "{app}\runtime\libomp140.x86_64.dll"
 Type: files; Name: "{app}\coordinator\static\assets\index-B7w-H8dT.js"; Check: IsCoordinator
 Type: files; Name: "{app}\coordinator\static\assets\index-cn5254A9.js"; Check: IsCoordinator
 Type: files; Name: "{app}\coordinator\static\assets\index-BLDuxq1C.js"; Check: IsCoordinator
+Type: files; Name: "{app}\coordinator\static\assets\index-CnEjT8DF.js"; Check: IsCoordinator
 Type: files; Name: "{app}\dashboard\static\assets\index-C0_FGvwE.js"; Check: IsCoordinator
 Type: files; Name: "{app}\dashboard\static\assets\index-BrjFHLDU.js"; Check: IsCoordinator
 Type: files; Name: "{app}\chat\static\_app\immutable\bundle.CYcNW00F.js"; Check: IsCoordinator

@@ -8,14 +8,17 @@ GGUF models and coordinates inference.
 
 | Computer role | What to install | What it does |
 | --- | --- | --- |
-| PC1 coordinator | `GPUmates-Setup-0.4.1.exe` -> **Main PC / Coordinator** | Uses PC1's GPU, manages workers, models, chat sharing, and the node dashboard |
-| PC2 and additional GPU workers | `GPUmates-Setup-0.4.1.exe` -> **GPU Worker** | Contributes a GPU over RPC and publishes read-only telemetry |
+| PC1 coordinator | `GPUmates-Setup-0.4.2.exe` -> **Main PC / Coordinator** | Uses PC1's GPU, manages workers, models, chat sharing, and the node dashboard |
+| PC2 and additional GPU workers | `GPUmates-Setup-0.4.2.exe` -> **GPU Worker** | Contributes a GPU over RPC and publishes read-only telemetry |
 | Browser-only client | Nothing | Opens PC1's shared chat or node-dashboard URL after its exact IP is allowed |
 
 A worker PC may also be a browser client. Its IP must still be included in the
 appropriate client list. Do not add a browser-only PC to the GPU worker list.
 Do not choose the Worker role on PC1: the coordinator already uses PC1's GPU
 directly, including when no remote worker is selected.
+
+If your cluster runs 0.4.1, [update only PC1 to 0.4.2](UNIFIED-INSTALLER.md#update-an-existing-unified-installation-to-042).
+Workers on 0.4.1 can stay running. Upgrade older workers first.
 
 ## Install on PC1
 
@@ -38,7 +41,7 @@ GGUF model files.
 1. Keep the installer beside its `.sha256` file and verify that file after any
    transfer. This preview is not Authenticode-signed, so SmartScreen may show
    **Unknown publisher**.
-2. Run `GPUmates-Setup-0.4.1.exe` on PC1, approve the setup UAC prompt, and
+2. Run `GPUmates-Setup-0.4.2.exe` on PC1, approve the setup UAC prompt, and
    choose **Main PC / Coordinator**. Setup writes the application under
    `C:\Program Files`.
 3. Leave **Open GPUmates Coordinator now** selected, or later use **Start menu →
@@ -47,11 +50,21 @@ GGUF model files.
 4. The launcher starts the local controller without a console window and opens
    <http://127.0.0.1:8091/>.
 
-Always enter the administration page through the GPUmates Coordinator
-shortcut. The launcher supplies a per-session token through the browser URL
-fragment and immediately removes it from the visible address; the controller
-never returns that token to an unauthenticated web request. A bookmark or a
-manually typed `127.0.0.1:8091` URL cannot create an authenticated session.
+Use the **GPUmates Coordinator** shortcut once per browser profile each time
+the Control Center starts. Once **Devices** opens, bookmark the local address.
+With site storage enabled you can refresh the page, close the tab and reopen
+that address in the same profile while the Control Center is running.
+Use the shortcut again after clearing site data or restarting the Control Center.
+
+The launcher supplies a session token in the URL fragment. The page immediately
+removes it from the address. After a successful status check, the page saves
+an encrypted copy in the browser's site data for this port. It checks the
+running session ID before restoring access. The Control Center uses no session
+cookies and never returns the token to an unauthenticated request.
+
+Anyone using that browser profile can reopen the page while the session is
+active. Lock Windows when stepping away. To end access for all tabs, choose
+**Settings → Shut down Control Center**.
 
 The Control Center itself runs as the signed-in Windows user, not as
 Administrator. It asks for elevation only when an exact-IP Windows Firewall
@@ -121,9 +134,9 @@ sign-in; after a reboot you still open the PC1 shortcut once.
 
 When finished, unload the model if you only want to free model memory. Use
 **Stop all** to stop the router and dashboard. Then use **Settings → Shut
-down Control Center** if the local administration listener should also stop. Closing only
-the browser tab does not stop any of these processes; reopening the shortcut
-connects to the existing local controller.
+down Control Center** to end the local administration session. Closing the
+browser tab leaves all these processes running. Reopen the same local address
+in the same browser profile to reconnect.
 
 No GPUmates component is installed as a Windows service or launched at Windows
 sign-in. After a PC reboot, models are unloaded, PC1 must be opened from its
@@ -237,7 +250,7 @@ turning off LAN chat. Clear the independent dashboard permissions and apply.
 
 | Purpose | Address | Credential |
 | --- | --- | --- |
-| PC1 administration | <http://127.0.0.1:8091/> | Local per-launch control token; never shared |
+| PC1 administration | <http://127.0.0.1:8091/> | Open the shortcut once per session and browser profile |
 | PC1 administration health | <http://127.0.0.1:8091/health> | None; loopback only |
 | Chat/model UI on PC1 | <http://127.0.0.1:8080/> | Local mode |
 | Shared chat/model UI | `http://<PC1-LAN-IP>:8080/` | Llama API key |
@@ -268,7 +281,7 @@ and read-only dashboard URLs.
 | `%LOCALAPPDATA%\GPUmates\Coordinator\Config\telemetry-nodes.json` | PC1 and registered worker nodes |
 | `%LOCALAPPDATA%\GPUmates\Coordinator\Config\gpumates-models.ini` | PC1 model presets and absolute GGUF paths |
 | `%LOCALAPPDATA%\GPUmates\Coordinator\secrets.dpapi.json` | DPAPI-protected keys |
-| `%LOCALAPPDATA%\GPUmates\Coordinator\control-session.dpapi` | Encrypted, per-launch browser token; removed on shutdown |
+| `%LOCALAPPDATA%\GPUmates\Coordinator\control-session.dpapi` | Encrypted browser token for the current Control Center session, removed on shutdown |
 | `%LOCALAPPDATA%\GPUmates\Coordinator\Logs` | Hidden router and dashboard stdout/stderr logs |
 
 Edit the writable copies under `%LOCALAPPDATA%`, not the seed files under

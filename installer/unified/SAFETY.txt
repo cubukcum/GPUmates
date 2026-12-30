@@ -1,11 +1,14 @@
 GPUmates unified setup - private LAN safety
 ============================================
 
-Updating an existing PC? Keep the same role, folder and IP addresses.
-Stop all services on the main PC, then shut down the Control Center.
-Close the worker windows before updating each worker. A restart also
-stops these processes. Update every GPU PC to 0.4.1 before resuming jobs.
-The GPU protocol changed. Use the same setup file for every PC.
+Upgrading from 0.4.1? Update only the main PC. Workers on 0.4.1 can
+stay running. Finish any jobs, choose Stop all on the main PC, then
+Settings > Shut down Control Center. Keep the same role, folder,
+IP addresses and ports in Setup.
+
+Workers older than 0.4.1 use an incompatible RPC protocol. Close both
+windows on each older worker and update it to 0.4.2 before updating the
+main PC. Restart Windows if a required port is still in use.
 
 Setup installs exactly one role on this computer.
 
@@ -27,7 +30,7 @@ model loads faster. Raw model tensor data can use several gigabytes and remains
 on that worker after unload/restart until its owner clears it. Clearing the
 cache option disables future use but does not delete existing files; use
 GPUmates Worker Cache Settings to clear the current cache explicitly.
-Older b10488 cache files remain separate and are never loaded by 0.4.1.
+Older b10488 cache files remain separate and are never loaded by 0.4.2.
 
 This preview installer is not Authenticode-signed. Verify its adjacent SHA-256
 sidecar before accepting a SmartScreen "Unknown publisher" warning.

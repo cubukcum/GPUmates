@@ -16,8 +16,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Starts and opens the local GPUmates Control Center")]
 [assembly: AssemblyCompany("GPUmates")]
 [assembly: AssemblyProduct("GPUmates Coordinator")]
-[assembly: AssemblyVersion("0.4.1.0")]
-[assembly: AssemblyFileVersion("0.4.1.0")]
+[assembly: AssemblyVersion("0.4.2.0")]
+[assembly: AssemblyFileVersion("0.4.2.0")]
 
 namespace GPUmates.Coordinator.Launcher
 {

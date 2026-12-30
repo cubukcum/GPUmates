@@ -3,8 +3,14 @@ GPUmates Coordinator
 
 Open "GPUmates Coordinator" from the Start menu or desktop. It starts a
 local-only control service and opens the selected port (8091 by default).
-Use the shortcut each time: it unlocks the page with an encrypted, per-user,
-per-session token that is never returned by an unauthenticated web request.
+Use the shortcut once per browser profile each time the Control Center
+starts. With site storage enabled you can refresh the page or reopen the
+same address from a bookmark while the Control Center is running. Use the
+shortcut again after clearing site data or restarting the Control Center.
+The page removes the token from the address and uses no session cookies.
+
+If you upgraded from 0.4.1, workers on 0.4.1 can stay on that version.
+Upgrade older workers to 0.4.2 before selecting them for inference.
 
 Open Devices to see the main PC and its workers. Select available chooses
 workers that answer on RPC, even when their monitoring service is down.

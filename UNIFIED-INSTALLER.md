@@ -1,7 +1,8 @@
 # GPUmates unified Windows installer
 
-`GPUmates-Setup-0.4.1.exe` is the recommended offline installer for every
-Windows 11 GPU computer in the cluster. Setup asks for exactly one role:
+`GPUmates-Setup-0.4.2.exe` is the offline installer for Windows 11 GPU PCs.
+If your cluster already runs 0.4.1, [update only the main PC](#update-an-existing-unified-installation-to-042).
+Choose one role per computer.
 
 | Role | Install it on | Purpose |
 | --- | --- | --- |
@@ -17,9 +18,10 @@ A browser-only client installs nothing.
   the Microsoft Visual C++ v14 x64 runtime.
 - Give PC1 and all workers unique DHCP-reserved or static private IPv4
   addresses on a trusted LAN.
-- Close existing GPUmates, llama-server, RPC-worker, and telemetry windows.
+- Close existing GPUmates, llama-server, RPC-worker, and telemetry windows
+  on the PC you are updating.
 - Keep the EXE beside its `.sha256` file and verify it after copying. Version
-  0.4.1 is not Authenticode-signed, so SmartScreen may show **Unknown
+  0.4.2 is not Authenticode-signed, so SmartScreen may show **Unknown
   publisher**.
 - If either older standalone GPUmates Coordinator or Worker package is
   installed, uninstall it first. Unified Setup deliberately blocks mixed
@@ -28,7 +30,7 @@ A browser-only client installs nothing.
 
 ## Install PC1
 
-1. Run `GPUmates-Setup-0.4.1.exe`, approve UAC, and choose **Main PC /
+1. Run `GPUmates-Setup-0.4.2.exe`, approve UAC, and choose **Main PC /
    Coordinator**.
 2. Confirm PC1's name and its reserved private IPv4 address.
    Choose three different free TCP ports from 1024 to 65535, or keep the
@@ -41,13 +43,16 @@ A browser-only client installs nothing.
 6. Use **Devices → Add worker** for each worker. Choose **Select available**
    to include reachable workers, then **Start all**. Choose **Load** in **Models**.
 
-The Control Center is opened from **Start menu -> GPUmates Coordinator** at
-`http://127.0.0.1:CONTROL-PORT/` (8091 by default). Always use the shortcut because the launcher supplies
-the per-session administration token. Setup does not include GGUF files.
+Open **Start menu → GPUmates Coordinator** once per browser profile each time
+the Control Center starts. When **Devices** appears, bookmark the address
+`http://127.0.0.1:CONTROL-PORT/` (8091 by default). With site storage enabled
+you can refresh or reopen that address in the same profile until you shut down
+or restart the Control Center. Use the shortcut again if you clear site data.
+Setup does not include GGUF files.
 
 ## Install PC2 and later workers
 
-1. Copy the same `GPUmates-Setup-0.4.1.exe` and checksum sidecar to the worker.
+1. Copy the same `GPUmates-Setup-0.4.2.exe` and checksum sidecar to the worker.
 2. Run Setup, approve UAC, and choose **GPU Worker**.
 3. Enter a unique worker name, PC1's private IPv4, and this worker's detected
    private IPv4. Use PC1's dashboard port (8090 by default).
@@ -92,20 +97,24 @@ dashboard card.
 
 ## Upgrade, change role, and uninstall
 
-### Update an existing unified installation to 0.4.1
+### Update an existing unified installation to 0.4.2
 
-1. Finish any requests. On PC1 choose **Stop all** and **Shut down Control
-   Center**. Closing the browser alone leaves the controller running. If the old
-   UI is unavailable, restart Windows and leave GPUmates closed.
-2. Close both worker windows on each GPU PC. Run the same installer on each
-   worker first, keeping the saved name, addresses, installation folder and
-   cache choice. Keep the dashboard port in sync with PC1. Start the worker
-   again and enter the main PC's AgentKey if the telemetry window asks for it.
-3. Run the installer on PC1. Keep the same name, IP, folder and Windows
-   account and ports. Reopen **GPUmates Coordinator** from Start. If you
-   changed the ports, apply **Sharing** again. The installer keeps
-   the existing unified role and the coordinator's per-user data. Check
-   **Settings** for saved keys and **Models** for the existing library.
+**From 0.4.1, update only the main PC.** Workers on 0.4.1 can keep running.
+The update fixes Control Center refresh and tab reopening.
+
+1. Finish any jobs. If the old page says **Control Center offline**, open
+   **GPUmates Coordinator** from Start to reconnect. Choose **Devices → Stop all**
+   if services are running, then **Settings → Shut down Control Center**.
+   Closing the tab leaves the controller running. If you cannot reconnect,
+   restart Windows on PC1 and leave GPUmates closed.
+2. **Only for workers older than 0.4.1**, close both worker windows and run
+   `GPUmates-Setup-0.4.2.exe` on those workers first. Keep the role, folder,
+   name, addresses and cache choice. Match PC1's dashboard port. Start each
+   updated worker and enter PC1's AgentKey if telemetry prompts for it.
+3. Run `GPUmates-Setup-0.4.2.exe` on PC1. Keep **Main PC / Coordinator**,
+   the same Windows account, folder, name, IP and ports. Open **GPUmates
+   Coordinator** from Start and check your saved keys in **Settings** and
+   library in **Models**. If you changed the ports, apply **Sharing** again.
 4. In **Devices**, choose **Select available**, then **Start all**. If the router
    started automatically with a different selection, choose **Restart router**
    after reviewing the change. Load the model again in **Models**.
@@ -140,13 +149,13 @@ after Windows restarts.
 Coordinator, with explicit values recommended:
 
 ```powershell
-.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
+.\GPUmates-Setup-0.4.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
 ```
 
 Worker requires all four role/network parameters:
 
 ```powershell
-.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
+.\GPUmates-Setup-0.4.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
 ```
 
 Use `/CACHE=0` to opt out of persistent worker tensor caching.
@@ -161,9 +170,10 @@ required so persistent model-data storage is always an explicit choice.
 
 ## Security
 
-Use the same 0.4.1 installer on every GPU PC before resuming jobs. The RPC
-protocol changed. The first load recreates the worker cache. Older b10488
-files stay in their original directory and can still occupy disk space.
+Versions 0.4.1 and 0.4.2 share the b13810 RPC protocol and worker cache.
+Upgrade older PCs before resuming jobs. Workers upgrading from b10488
+rebuild their cache on the first load. The old files stay in their original
+directory and can still occupy disk space.
 
 The worker now checks the coordinator's IP before reading RPC data. The
 Windows Firewall rule must also match that IP. RPC and shared HTTP endpoints
