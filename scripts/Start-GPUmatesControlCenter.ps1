@@ -1964,6 +1964,8 @@ function Get-DashboardReadings {
 }
 
 function Get-ControlStatus {
+    param([string]$SessionId)
+
     $NodeConfiguration = Read-NodeConfiguration
     $Configuration = Get-ControlConfiguration -NodeConfiguration $NodeConfiguration
     $RouterState = Get-ManagedServiceState -Service router
@@ -1995,6 +1997,7 @@ function Get-ControlStatus {
     $ChatHost = if ($Configuration.sharing.lanChatEnabled) { $Configuration.coordinatorIP } else { '127.0.0.1' }
     return [pscustomobject][ordered]@{
         schemaVersion = 1
+        sessionId     = $SessionId
         coordinator   = [pscustomobject][ordered]@{
             name = Get-CoordinatorDisplayName -NodeConfiguration $NodeConfiguration
             ip   = $Configuration.coordinatorIP
@@ -2362,7 +2365,7 @@ try {
             if ($Request.method -eq 'GET' -and $Request.path -eq '/api/v1/status') {
                 try {
                     Assert-ControlRequestAuthorization -Request $Request
-                    Write-ControlJson -Stream $Stream -StatusCode 200 -ReasonPhrase 'OK' -Value (Get-ControlStatus)
+                    Write-ControlJson -Stream $Stream -StatusCode 200 -ReasonPhrase 'OK' -Value (Get-ControlStatus -SessionId $script:ControlSessionId)
                 }
                 catch [UnauthorizedAccessException] {
                     Write-ControlJson -Stream $Stream -StatusCode 403 -ReasonPhrase 'Forbidden' -Value ([pscustomobject]@{ error = 'forbidden'; message = $_.Exception.Message })

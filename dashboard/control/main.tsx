@@ -162,9 +162,10 @@ function ControlCenter() {
     <div className="panel padded stack">
       <Brand />
       {control.problem ? <>
-        <h1>Control Center offline</h1>
+        <h1>{control.session === "unpaired" ? "Open GPUmates Coordinator" :
+          control.session === "stopped" ? "Control Center stopped" : "Control Center offline"}</h1>
         <p role="alert">{control.problem}</p>
-        {control.hasToken && <button className="primary" disabled={control.checking} onClick={() => void control.refresh(true)}>{control.checking ? "Checking…" : "Try again"}</button>}
+        {control.session === "active" && <button className="primary" disabled={control.checking} onClick={() => void control.refresh(true)}>{control.checking ? "Checking…" : "Try again"}</button>}
       </> : <p role="status">Checking devices…</p>}
     </div>
   </main>;

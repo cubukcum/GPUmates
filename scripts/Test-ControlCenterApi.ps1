@@ -119,6 +119,7 @@ try {
     $SettingsBody = '{"settings":{"contextSize":4096},"selectedWorkerIps":[]}'
     Invoke-TestRequest -Path '/api/v1/settings/save' -Body $SettingsBody -Authenticated -OmitOrigin -Expected 403 | Out-Null
     $Initial = Invoke-TestRequest -Path '/api/v1/status' -Authenticated | ConvertFrom-Json
+    Assert-Condition ($Initial.sessionId -ceq $Health.sessionId) 'Status must identify the same session as health.'
     Assert-Condition ($Initial.coordinator.name -eq 'API fixture' -and $Initial.settings.contextSize -eq 8192) 'Unexpected initial configuration.'
     Assert-Condition ($Initial.workers.Count -eq 0 -and $Initial.models.Count -eq 0 -and -not $Initial.setup.complete) 'Expected an empty installation without keys.'
     Assert-Condition ($Initial.urls.control -eq $BaseUrl -and -not $Initial.services.router.running -and -not $Initial.services.dashboard.running) 'Unexpected managed service state.'
