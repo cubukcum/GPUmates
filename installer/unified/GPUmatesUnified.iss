@@ -1,4 +1,4 @@
-#define AppVersion "0.4.3"
+#define AppVersion "0.4.4"
 #define ProjectRoot "..\.."
 
 [Setup]
@@ -59,6 +59,8 @@ Type: files; Name: "{app}\chat\static\workbox-b3c04f83.js"; Check: IsCoordinator
 [Files]
 ; Setup reads these before installation. Put them before the large solid CUDA block.
 Source: "{#ProjectRoot}\scripts\Detect-WorkerIP.ps1"; Flags: dontcopy
+Source: "{#ProjectRoot}\scripts\Request-ControlCenterExit.ps1"; Flags: dontcopy
+Source: "{#ProjectRoot}\scripts\Stop-GPUmatesForUpdate.ps1"; Flags: dontcopy
 Source: "{#ProjectRoot}\scripts\Test-CoordinatorInstallReady.ps1"; Flags: dontcopy
 Source: "{#ProjectRoot}\scripts\Test-WorkerInstallReady.ps1"; Flags: dontcopy
 Source: "{#ProjectRoot}\scripts\Test-GPUmatesRoleChange.ps1"; Flags: dontcopy
@@ -152,6 +154,8 @@ Root: HKLM; Subkey: "Software\GPUmates\Unified"; ValueType: string; ValueName: "
 [Code]
 const
   UnifiedKey = 'Software\GPUmates\Unified';
+  UpdateHelper = 'Stop-GPUmatesForUpdate.ps1';
+  ConnectionsActive = 'GPUmatesConnectionsActive';
   UninstallKey = 'Software\Microsoft\Windows\CurrentVersion\Uninstall\{7C45B8B6-583E-4E0B-8E3E-E6686F72614F}_is1';
 
 var
@@ -726,6 +730,9 @@ begin
   else if PreserveSettings then
     Result := 'Keep ' + RoleLabel(SelectedRole) + ' and its settings'
   else Result := 'Set up ' + RoleLabel(SelectedRole);
+  if PreviousRole <> '' then
+    Result := Result + NewLine + NewLine +
+      'Install will stop GPUmates on this PC. Save changes and finish any jobs first.';
   Result := Result + NewLine + NewLine + GetNodeName('');
   if IsCoordinator then
     Result := Result + '  (' + GetCoordinatorIP('') + ')' + NewLine +
@@ -746,16 +753,22 @@ var
   ScriptPath, ErrorPath, Params: String;
   LoadedError: AnsiString;
   ResultCode: Integer;
+  Started: Boolean;
 begin
   Result := '';
   ScriptPath := ExpandConstant('{tmp}\') + ScriptName;
+  if (ScriptName = UpdateHelper) and not FileExists(ExpandConstant('{tmp}\Request-ControlCenterExit.ps1')) then
+    ExtractTemporaryFile('Request-ControlCenterExit.ps1');
   if not FileExists(ScriptPath) then ExtractTemporaryFile(ScriptName);
   ErrorPath := ExpandConstant('{tmp}\gpumates-preflight-error.txt');
   DeleteFile(ErrorPath);
   Params := '-NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "' +
     ScriptPath + '" -ErrorPath "' + ErrorPath + '" ' + Arguments;
-  if (not Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '',
-    SW_HIDE, ewWaitUntilTerminated, ResultCode)) or (ResultCode <> 0) then
+  Started := Exec(ExpandConstant('{sys}\WindowsPowerShell\v1.0\powershell.exe'), Params, '',
+    SW_HIDE, ewWaitUntilTerminated, ResultCode);
+  if Started and (ScriptName = UpdateHelper) and (ResultCode = 2) then
+    Result := ConnectionsActive
+  else if not Started or (ResultCode <> 0) then
   begin
     if LoadStringFromFile(ErrorPath, LoadedError) then Result := Trim(String(LoadedError));
     if Result = '' then Result := 'Setup could not complete ' + ScriptName + '. Check the Setup log.';
@@ -765,7 +778,9 @@ end;
 
 #include "ChangeRole.iss"
 
-function CheckInstallation: String;
+function CheckInstallation(AllowInterruption: Boolean): String;
+var
+  Arguments: String;
 begin
   Result := '';
   if (ReadInstalledRole <> PreviousRole) or
@@ -773,6 +788,25 @@ begin
   begin
     Result := 'The installed role or folder changed. Close this installer and run Setup again.';
     Exit;
+  end;
+  if PreviousRole <> '' then
+  begin
+    if (Pos('"', PreviousRoot) <> 0) or (Length(PreviousRoot) < 4) or
+       (Copy(PreviousRoot, 2, 2) <> ':\') or
+       (CompareText(ExpandFileName(PreviousRoot), PreviousRoot) <> 0) then
+    begin
+      Result := 'Setup cannot verify the registered GPUmates installation folder.';
+      Exit;
+    end;
+    if ChangingRole and (RegisteredUninstaller = '') then
+    begin
+      Result := 'Setup cannot verify the previous uninstaller. Repair the installed role before switching.';
+      Exit;
+    end;
+    Arguments := '-InstalledRole ' + PreviousRole + ' -InstallRoot "' + PreviousRoot + '"';
+    if AllowInterruption then Arguments := Arguments + ' -AllowInterruption';
+    Result := RunSetupCheck(UpdateHelper, Arguments);
+    if Result <> '' then Exit;
   end;
   if ChangingRole then
   begin
@@ -789,6 +823,7 @@ end;
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   ValidationError: String;
+  AllowInterruption: Boolean;
 begin
   Result := '';
   if RemovalStarted then
@@ -827,14 +862,28 @@ begin
     Exit;
   end;
 
-  // All checks are read-only until the operator has approved the switch and
-  // the target role, hardware and ports have passed validation.
+  // Stop the registered role only after Install and any role confirmation.
+  // Permission to interrupt connections is valid for just one attempt.
+  AllowInterruption := False;
   repeat
-    Result := CheckInstallation;
+    Result := CheckInstallation(AllowInterruption);
+    AllowInterruption := False;
     if Result = '' then Break;
-    if WizardSilent then Exit;
-    if MsgBox(Result + #13#10#13#10 + 'Correct the issue, then choose Retry to check again.',
-      mbError, MB_RETRYCANCEL) <> IDRETRY then Exit;
+    if Result = ConnectionsActive then
+    begin
+      Result := 'GPUmates has active inference or worker connections. Let jobs finish and retry Setup.';
+      if WizardSilent then Exit;
+      if MsgBox('GPUmates has active inference or worker connections. Stopping now may interrupt a job on this or another PC.' + #13#10#13#10 +
+        'Stop GPUmates and continue the update?', mbConfirmation,
+        MB_YESNO or MB_DEFBUTTON2) <> IDYES then Exit;
+      AllowInterruption := True;
+    end
+    else
+    begin
+      if WizardSilent then Exit;
+      if MsgBox(Result + #13#10#13#10 + 'Correct the issue, then choose Retry to check again.',
+        mbError, MB_RETRYCANCEL) <> IDRETRY then Exit;
+    end;
   until False;
   RefreshIdentity := IsCoordinator and ((PreviousRole <> 'coordinator') or
     (ReadStoredSetting('NodeName') <> GetNodeName('')) or

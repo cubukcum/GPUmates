@@ -15,6 +15,7 @@ const
 var
   Scenario, OldRole: String;
   FixtureWizardSilent, Confirm, Removed, CheckedTarget, CheckedCleanup: Boolean;
+  Stopped, Prompted: Boolean;
 
 procedure Require(Value: Boolean; Detail: String);
 begin
@@ -71,6 +72,18 @@ end;
 function FixtureMsgBox(Text: String; Kind: TMsgBoxType; Buttons: Integer): Integer;
 begin
   Result := IDCANCEL;
+  if Kind = mbError then Exit;
+  if Kind = mbInformation then Exit;
+  if Buttons = (MB_YESNO or MB_DEFBUTTON2) then
+  begin
+    if Pos('connections', Lowercase(Text)) > 0 then
+    begin
+      Require(not FixtureWizardSilent and not Stopped, 'unsafe interruption prompt');
+      Prompted := True;
+      if Scenario = 'busy-yes' then Result := IDYES else Result := IDNO;
+      Exit;
+    end;
+  end;
   if Kind = mbConfirmation then
     if Confirm then Result := IDYES else Result := IDNO;
 end;
@@ -89,6 +102,23 @@ end;
 function RunSetupCheck(const ScriptName, Args: String): String;
 begin
   Result := '';
+  if ScriptName = 'Stop-GPUmatesForUpdate.ps1' then
+  begin
+    Require((OldRole <> '') and (Scenario <> 'invalid') and not Removed, 'stop without valid installation');
+    Require((Pos(TestRoot, Args) > 0) and (Pos('-InstalledRole ' + OldRole, Args) > 0), 'wrong shutdown target');
+    if Scenario = 'stop-failed' then Result := 'cannot stop'
+    else if Pos('busy-', Scenario) = 1 then
+    begin
+      if Pos('-AllowInterruption', Args) = 0 then Result := 'GPUmatesConnectionsActive'
+      else begin
+        Require(Prompted and (Scenario = 'busy-yes'), 'stopped live connection without consent');
+        Stopped := True;
+      end;
+    end
+    else Stopped := True;
+    Exit;
+  end;
+  Require(Stopped or (OldRole = ''), 'preflight ran before automatic shutdown');
   if ScriptName = 'Test-GPUmatesRoleChange.ps1' then
   begin
     Require(Pos(TestRoot, Args) > 0, 'guard must check original folder');
@@ -120,6 +150,8 @@ begin
   if Scenario = 'fresh' then
   begin
     Require(IsCoordinator and not PreserveSettings, 'fresh default');
+    FixtureCurPageChanged(CoordinatorPage.ID);
+    Require((FixturePrepareToInstall(Restart) = '') and not Stopped, 'fresh setup stopped processes');
     RolePage.SelectedValueIndex := 1;
     Require(IsWorker and not ChangingRole, 'fresh worker');
     Exit;
@@ -127,6 +159,17 @@ begin
 
   Require(PreserveSettings and (SelectedRole = OldRole), 'default keep');
   Require(FixtureNextButtonClick(RolePage.ID), 'accept keep');
+  Require(not Stopped, 'shutdown before Install');
+  if Pos('busy-', Scenario) = 1 then
+  begin
+    FixtureWizardSilent := Scenario = 'busy-silent';
+    ErrorText := FixturePrepareToInstall(Restart);
+    Require(Prompted <> FixtureWizardSilent, 'wrong busy prompt behavior');
+    if Scenario = 'busy-yes' then
+      Require((ErrorText = '') and Stopped and CheckedTarget, 'consented update failed')
+    else Require((ErrorText <> '') and not Stopped and not CheckedTarget, 'unexpected interruption');
+    Exit;
+  end;
   if Scenario = 'stale' then
   begin
     Require(not FixtureShouldSkipPage(CoordinatorPage.ID), 'stale IP did not trigger review');
@@ -155,6 +198,7 @@ begin
     Require(FixturePrepareToInstall(Restart) = '', 'ordinary update blocked');
     Require(CheckedTarget and not Removed and not RefreshIdentity, 'ordinary update changed role or identity');
     CheckedTarget := False;
+    Stopped := False;
   end;
   RolePage.SelectedValueIndex := 1;
   Require(FixtureNextButtonClick(RolePage.ID) and ChangingRole, 'role switch');
@@ -175,11 +219,11 @@ begin
     Require(GetCoordinatorIP('') = '192.168.7.24', 'old remote IP reused');
   end;
   Require(not FixtureNextButtonClick(wpReady), 'confirmation declined');
-  Require((FixturePrepareToInstall(Restart) <> '') and not Removed, 'removed without confirmation');
+  Require((FixturePrepareToInstall(Restart) <> '') and not Removed and not Stopped, 'stopped without confirmation');
   Confirm := True;
   Require(FixtureNextButtonClick(wpReady), 'cannot confirm');
   ErrorText := FixturePrepareToInstall(Restart);
-  if (Scenario = 'invalid') or (Scenario = 'blocked') or (Scenario = 'failed') then
+  if (Scenario = 'invalid') or (Scenario = 'blocked') or (Scenario = 'failed') or (Scenario = 'stop-failed') then
     Require((ErrorText <> '') and not Removed and not CheckedCleanup, 'unsafe continuation')
   else
   begin

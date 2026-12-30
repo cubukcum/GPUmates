@@ -9,11 +9,14 @@ same address from a bookmark while the Control Center is running. Use the
 shortcut again after clearing site data or restarting the Control Center.
 The page removes the token from the address and uses no session cookies.
 
-Workers on 0.4.1 and 0.4.2 remain compatible. Upgrade older workers first.
+Workers on 0.4.1 through 0.4.3 remain compatible. Upgrade older workers first.
 
-Before updating this PC, finish any jobs, choose Stop all if needed and
-then Settings > Shut down Control Center. In unified Setup, choose Keep
-my role and settings. Check Edit settings if you need to change ports.
+Before updating this PC, finish jobs and save edits. Choose Keep my role
+and settings in unified Setup. Check Edit settings to change ports.
+When you choose Install, Setup 0.4.4 stops GPUmates on this PC and leaves
+your browser open. Use the new Control Center tab after the update.
+If needed, open GPUmates Coordinator from Start. Reload your model.
+
 To make this PC a GPU Worker instead, choose Change this PC's role.
 Enter the new main PC's address and dashboard port. Your old settings
 and protected keys stay on this PC. Copy any GGUF files you need on

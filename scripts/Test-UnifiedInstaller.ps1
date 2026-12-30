@@ -17,7 +17,8 @@ if ((Get-Content -LiteralPath "$($Setup.FullName).sha256" -Raw).Trim() -ne "$Has
 }
 Write-Host "[PASS] Windows installer version $Version and SHA-256 sidecar."
 
-foreach ($Guard in 'Test-CoordinatorInstallReady.ps1','Test-WorkerInstallReady.ps1','Test-GPUmatesRoleChange.ps1','Detect-WorkerIP.ps1') {
+foreach ($Guard in 'Test-CoordinatorInstallReady.ps1','Test-WorkerInstallReady.ps1','Test-GPUmatesRoleChange.ps1','Detect-WorkerIP.ps1',
+        'Stop-GPUmatesForUpdate.ps1','Request-ControlCenterExit.ps1') {
     if (-not $Source.Contains(('\scripts\{0}"; Flags: dontcopy' -f $Guard))) { throw "Missing Setup check: $Guard" }
 }
 

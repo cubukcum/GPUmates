@@ -20,13 +20,18 @@ If compute is online but GPU readings are missing after changing groups:
 4. Have the new PC1 owner add or verify this worker's name and current IP under
    GPUmates Coordinator > Devices > Add worker. Check compute and monitoring.
 
-Use Forget saved AgentKey after PC1 changes its key or is replaced at the same
-IP. To change PC1's address, stop both worker windows. Run Setup, select
-Keep my role and settings, and check Edit settings. Enter PC1's new IP and
-dashboard port, then verify the worker's own IP. Start both windows again.
+Use Forget saved AgentKey if PC1 changes its key or a new PC takes its IP.
 
-To make this worker a main PC, stop both windows, choose Change this PC's
-role in Setup and confirm this PC's own address and ports. The switch
+Before updating, finish jobs and save edits. When you choose Install,
+Setup 0.4.4 closes the RPC and telemetry windows on this PC. If the main
+PC is connected over RPC, Setup asks for confirmation first.
+
+To change PC1's address, run Setup, select Keep my role and settings,
+and check Edit settings. Enter PC1's new IP and dashboard port, then verify
+the worker's own IP. Leave Start GPUmates Worker now selected.
+
+To make this worker a main PC, choose Change this PC's role in Setup
+and confirm this PC's own address and ports. The switch
 removes worker configuration, logs and the uninstalling user's AgentKey.
 Cached tensors remain on disk. Clear them before switching if needed.
 
@@ -51,7 +56,7 @@ Start Menu shortcuts:
 * Open GPU Dashboard
 * Forget saved AgentKey
 
-Versions 0.4.1 through 0.4.3 use the same RPC protocol. Upgrade older PCs
+Versions 0.4.1 through 0.4.4 use the same RPC protocol. Upgrade older PCs
 before running jobs. The b10488 cache is left untouched.
 The RPC worker accepts only the main PC's IP. Use a trusted private LAN
 and never port-forward GPUmates ports.

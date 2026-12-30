@@ -1,6 +1,6 @@
 # GPUmates unified Windows installer
 
-`GPUmates-Setup-0.4.3.exe` is the offline installer for Windows 11 GPU PCs.
+`GPUmates-Setup-0.4.4.exe` is the offline installer for Windows 11 GPU PCs.
 On an existing unified installation, choose [Keep my role and settings](#keep-my-role-and-settings)
 or [Change this PC's role](#change-this-pcs-role). For a fresh install,
 choose one role per computer.
@@ -19,10 +19,10 @@ A browser-only client installs nothing.
   the Microsoft Visual C++ v14 x64 runtime.
 - Give PC1 and all workers unique DHCP-reserved or static private IPv4
   addresses on a trusted LAN.
-- Close existing GPUmates, llama-server, RPC-worker, and telemetry windows
-  on the PC you are updating.
+- Before an update, finish jobs and save edits. Setup handles
+  [automatic shutdown](#automatic-shutdown) on the PC you are updating.
 - Keep the EXE beside its `.sha256` file and verify it after copying. Version
-  0.4.3 is not Authenticode-signed, so SmartScreen may show **Unknown
+  0.4.4 is not Authenticode-signed, so SmartScreen may show **Unknown
   publisher**.
 - If either older standalone GPUmates Coordinator or Worker package is
   installed, uninstall it first. Unified Setup deliberately blocks mixed
@@ -31,7 +31,7 @@ A browser-only client installs nothing.
 
 ## Install PC1
 
-1. Run `GPUmates-Setup-0.4.3.exe`, approve UAC, and choose **Main PC /
+1. Run `GPUmates-Setup-0.4.4.exe`, approve UAC, and choose **Main PC /
    Coordinator**.
 2. Confirm PC1's name and its reserved private IPv4 address.
    Choose three different free TCP ports from 1024 to 65535, or keep the
@@ -53,7 +53,7 @@ Setup does not include GGUF files.
 
 ## Install PC2 and later workers
 
-1. Copy the same `GPUmates-Setup-0.4.3.exe` and checksum sidecar to the worker.
+1. Copy the same `GPUmates-Setup-0.4.4.exe` and checksum sidecar to the worker.
 2. Run Setup, approve UAC, and choose **GPU Worker**.
 3. Enter a unique worker name, PC1's private IPv4, and this worker's detected
    private IPv4. Use PC1's dashboard port (8090 by default).
@@ -98,16 +98,24 @@ dashboard card.
 
 ## Upgrade, change role, and uninstall
 
-Finish any jobs and stop GPUmates on the PC you are updating.
+### Automatic shutdown
 
-- On a **main PC**, choose **Devices → Stop all** if services are running,
-  then **Settings → Shut down Control Center**. Closing the tab leaves it
-  running. If the old page says **Control Center offline**, open **GPUmates
-  Coordinator** from Start to reconnect.
-- On a **worker**, close the RPC and telemetry windows.
+Finish jobs and save edits, then run `GPUmates-Setup-0.4.4.exe` and approve
+UAC. You can leave GPUmates running. When you choose **Install** and confirm
+any role change, Setup stops the existing unified installation on this PC.
+On a main PC, it stops the Control Center, dashboard and model router. On a
+worker, it closes the RPC and telemetry windows. Your browser stays open.
 
-If you cannot stop an old process, restart Windows on that PC and leave
-GPUmates closed. Run `GPUmates-Setup-0.4.3.exe` and approve UAC.
+If Setup detects inference or RPC connections, it asks before stopping
+GPUmates. Continuing can interrupt jobs on the cluster. If someone is still
+using the GPU, decline the prompt and retry after the jobs finish. If another
+program occupies a required port, Setup leaves it running. Resolve the
+conflict and choose **Retry**.
+
+Leave the launch option selected at the end of Setup or open **GPUmates
+Coordinator** or **Start GPUmates Worker** from Start. A browser tab from
+the previous session may say **Control Center offline**. Use the newly
+opened tab. After a main PC update, load your model again in **Models**.
 
 ### Keep my role and settings
 
@@ -170,18 +178,20 @@ Changing roles and uninstalling use the same cleanup for the previous role.
 ## Silent installation
 
 Silent setup supports fresh installs and updates that keep the current role.
-Use the interactive wizard to change roles.
+If it detects active inference or RPC connections, it stops the update and
+leaves GPUmates running. Retry after those connections close. Use the
+interactive wizard to change roles.
 
 Coordinator, with explicit values recommended:
 
 ```powershell
-.\GPUmates-Setup-0.4.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
+.\GPUmates-Setup-0.4.4.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1 /ROUTERPORT=18080 /DASHBOARDPORT=18090 /CONTROLPORT=18091
 ```
 
 Worker requires all four role/network parameters:
 
 ```powershell
-.\GPUmates-Setup-0.4.3.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
+.\GPUmates-Setup-0.4.4.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /DASHBOARDPORT=18090 /CACHE=1
 ```
 
 Use `/CACHE=0` to opt out of persistent worker tensor caching.
@@ -196,7 +206,7 @@ required so persistent model-data storage is always an explicit choice.
 
 ## Security
 
-Versions 0.4.1 through 0.4.3 share the b13810 RPC protocol and worker cache.
+Versions 0.4.1 through 0.4.4 share the b13810 RPC protocol and worker cache.
 Upgrade older PCs before resuming jobs. Workers upgrading from b10488
 rebuild their cache on the first load. The old files stay in their original
 directory and can still occupy disk space.
@@ -227,6 +237,7 @@ pnpm --dir dashboard run lint
 & '.\scripts\Test-ControlCenterApi.ps1'
 & '.\scripts\Test-WorkerManagement.ps1'
 & '.\scripts\Test-RoleChangeSafety.ps1'
+& '.\scripts\Test-UpdateShutdown.ps1'
 & '.\scripts\Test-CoordinatorIdentity.ps1'
 & '.\scripts\Test-SetupChoices.ps1'
 & '.\scripts\Test-PrepareGPUmatesChatUi.ps1'

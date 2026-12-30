@@ -41,10 +41,12 @@ try {
     [IO.File]::WriteAllText($Source, $Harness, [Text.UTF8Encoding]::new($true))
     & $CompilerPath /Q $Source
     if ($LASTEXITCODE) { throw 'Could not compile the isolated installer test.' }
-    foreach ($Scenario in @('fresh','coordinator','worker','stale','invalid','blocked','failed','silent')) {
+    foreach ($Scenario in @('fresh','coordinator','worker','stale','invalid','blocked','failed','silent',
+            'busy-yes','busy-no','busy-silent','stop-failed')) {
         $Log = Join-Path $TestRoot "$Scenario.log"
         $Arguments = '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SCENARIO={0} /LOG="{1}"' -f $Scenario, $Log
         if ($Scenario -eq 'silent') { $Arguments += ' /ROLE=worker' }
+        if ($Scenario -eq 'busy-silent') { $Arguments += ' /ROLE=coordinator' }
         $Run = Start-Process -FilePath (Join-Path $TestRoot 'WizardTest.exe') -ArgumentList $Arguments -WindowStyle Hidden -PassThru -Wait
         if ($Run.ExitCode -ne 0 -or -not (Select-String -LiteralPath $Log -SimpleMatch "Passed fixture $Scenario" -Quiet)) {
             Get-Content -LiteralPath $Log -Tail 20 | Write-Host

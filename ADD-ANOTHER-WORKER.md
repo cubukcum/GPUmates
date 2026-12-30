@@ -5,16 +5,16 @@ GPUmates llama.cpp RPC cluster.
 
 ## Recommended no-PowerShell path
 
-Use `GPUmates-Setup-0.4.3.exe` on each new GPU PC. Existing 0.4.1 and 0.4.2
-workers remain compatible. Upgrade older workers before running jobs.
+Use `GPUmates-Setup-0.4.4.exe` on each new GPU PC. Workers on 0.4.1 through
+0.4.3 remain compatible. Upgrade older workers before running jobs.
 
 1. Reserve a unique private IPv4 address for the new PC in the router/DHCP
    settings. Keep PC1 at `172.25.50.14`; for example, PC2 may use
    `172.25.50.49` and PC3 may use `172.25.50.60`.
 2. Copy the installer and its `.sha256` sidecar to the new PC and verify the hash.
-   For a fresh install, choose **GPU Worker**. On a former main PC, stop its
-   services, shut down its Control Center and choose [**Change this PC's role**](UNIFIED-INSTALLER.md#change-this-pcs-role)
-   in Setup.
+   For a fresh install, choose **GPU Worker**. On a former main PC, finish
+   jobs, save edits and choose [**Change this PC's role**](UNIFIED-INSTALLER.md#change-this-pcs-role).
+   Setup automatically stops GPUmates on that PC after you confirm the switch.
 3. Enter a unique worker name, PC1's address and dashboard port, and the new
    worker's own reserved address. Leave **Start GPUmates Worker now** selected.
 4. Paste only PC1's **Agent key** into the first telemetry prompt. Keep both
