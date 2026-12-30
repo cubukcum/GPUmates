@@ -1,6 +1,6 @@
 # GPUmates unified Windows installer
 
-`GPUmates-Setup-0.3.2.exe` is the recommended offline installer for every
+`GPUmates-Setup-0.4.1.exe` is the recommended offline installer for every
 Windows 11 GPU computer in the cluster. Setup asks for exactly one role:
 
 | Role | Install it on | Purpose |
@@ -19,7 +19,7 @@ A browser-only client installs nothing.
   addresses on a trusted LAN.
 - Close existing GPUmates, llama-server, RPC-worker, and telemetry windows.
 - Keep the EXE beside its `.sha256` file and verify it after copying. Version
-  0.3.2 is not Authenticode-signed, so SmartScreen may show **Unknown
+  0.4.1 is not Authenticode-signed, so SmartScreen may show **Unknown
   publisher**.
 - If either older standalone GPUmates Coordinator or Worker package is
   installed, uninstall it first. Unified Setup deliberately blocks mixed
@@ -28,15 +28,16 @@ A browser-only client installs nothing.
 
 ## Install PC1
 
-1. Run `GPUmates-Setup-0.3.2.exe`, approve UAC, and choose **Main PC /
+1. Run `GPUmates-Setup-0.4.1.exe`, approve UAC, and choose **Main PC /
    Coordinator**.
 2. Confirm PC1's name and its reserved private IPv4 address.
 3. Leave **Open GPUmates Coordinator now** selected.
-4. In the local Control Center, generate and save the Agent, Dashboard, and
-   Llama API keys. Keep a separate secure copy.
-5. Add each worker by name and IP, select the workers to use, start the router
-   and dashboard, then load one model from **Model library**. To register a new
-   PC1-local GGUF, stop the router and use **Add GGUF model** in that library.
+4. In **Settings**, generate the Agent, Dashboard, and Llama API keys.
+   Copy them into a password manager before choosing **Save keys**.
+5. In **Models**, choose **Add GGUF model** with the router stopped. Select
+   a file on PC1, confirm its name and choose **Add model**.
+6. Use **Devices → Add worker** for each worker. Choose **Select available**
+   to include reachable workers, then **Start all**. Choose **Load** in **Models**.
 
 The Control Center is opened from **Start menu -> GPUmates Coordinator** at
 `http://127.0.0.1:8091/`. Always use the shortcut because the launcher supplies
@@ -44,11 +45,11 @@ the per-session administration token. Setup does not include GGUF files.
 
 ## Install PC2 and later workers
 
-1. Copy the same `GPUmates-Setup-0.3.2.exe` and checksum sidecar to the worker.
+1. Copy the same `GPUmates-Setup-0.4.1.exe` and checksum sidecar to the worker.
 2. Run Setup, approve UAC, and choose **GPU Worker**.
 3. Enter a unique worker name, PC1's private IPv4, and this worker's detected
    private IPv4.
-4. Leave **Keep model tensor cache on this PC** selected for faster reloads on
+4. Leave **Enable persistent worker tensor cache** selected for faster reloads on
    a trusted worker. Clear it to disable future caching. To erase tensor files
    already stored by an earlier installation, use **GPUmates Worker Cache
    Settings > Clear cache** after Setup.
@@ -62,7 +63,7 @@ IP. Its two visible PowerShell windows must stay open. After a reboot, use
 
 The first model load still transfers this worker's tensor share over the LAN.
 With caching enabled, unloading frees VRAM while the tensor files remain under
-`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc`, so later loads can read them from the worker's
+`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc`, so later loads can read them from the worker's
 SSD. Use **GPUmates Worker Cache Settings** on the worker to enable, disable,
 inspect, or clear the cache. A worker restart is required after changing the
 enabled setting.
@@ -82,12 +83,25 @@ dashboard card.
 
 ## Upgrade, change role, and uninstall
 
-Version 0.3.2 fixes the Control Center status error when no models are registered,
-including on a fresh coordinator installation or after removing the last model.
-If an earlier unified installation shows `PresetModels` / `empty array`, close GPUmates
-(or restart Windows), run 0.3.2 with the same Coordinator role and install folder,
-then open **GPUmates Coordinator** from the Start menu. No uninstall is needed;
-the existing coordinator state and keys are retained.
+### Update an existing unified installation to 0.4.1
+
+1. Finish any requests. On PC1 choose **Stop all** and **Shut down Control
+   Center**. Closing the browser alone leaves the controller running. If the old
+   UI is unavailable, restart Windows and leave GPUmates closed.
+2. Close both worker windows on each GPU PC. Run the same installer on each
+   worker first, keeping the saved name, addresses, installation folder and
+   cache choice. Start the worker again.
+3. Run the installer on PC1. Keep the same name, IP, folder and Windows
+   account. Reopen **GPUmates Coordinator** from Start. The installer keeps
+   the existing unified role and the coordinator's per-user data. Check
+   **Settings** for saved keys and **Models** for the existing library.
+4. In **Devices**, choose **Select available**, then **Start all**. If the router
+   started automatically with a different selection, choose **Restart router**
+   after reviewing the change. Load the model again in **Models**.
+
+Use **Troubleshoot** for an offline worker. On that PC, open **GPUmates Worker
+Status** and enter **S** to start missing services. Enter **R** to refresh.
+**Main PC only** lets you keep working while all remote PCs are offline.
 
 Run a newer unified Setup and keep the same role to upgrade. Setup remembers
 the role, node name, network addresses, and any cache choice saved by version
@@ -100,7 +114,7 @@ Coordinator writable state and DPAPI secrets live under
 `%LOCALAPPDATA%\GPUmates\Coordinator` and are retained by uninstall. Worker
 configuration and logs under `%ProgramData%\GPUmates\Worker` are removed by
 uninstall. Tensor files under
-`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc` are retained so
+`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc` are retained so
 an uninstall cannot silently destroy model data; use **GPUmates Worker Cache
 Settings** to clear them first. Use **Forget saved AgentKey** before uninstall
 if other Windows accounts also ran worker telemetry.
@@ -114,13 +128,13 @@ after Windows restarts.
 Coordinator, with explicit values recommended:
 
 ```powershell
-.\GPUmates-Setup-0.3.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1
+.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=coordinator /COORDINATORIP=172.25.50.14 /NODENAME=PC1
 ```
 
 Worker requires all four role/network parameters:
 
 ```powershell
-.\GPUmates-Setup-0.3.2.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /CACHE=1
+.\GPUmates-Setup-0.4.1.exe /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ROLE=worker /COORDINATORIP=172.25.50.14 /WORKERIP=172.25.50.49 /NODENAME=PC2 /CACHE=1
 ```
 
 Use `/CACHE=0` to opt out of persistent worker tensor caching.
@@ -129,18 +143,51 @@ required so persistent model-data storage is always an explicit choice.
 
 ## Security
 
-Never port-forward TCP 50052, 9835, 8080, 8090, or 8091. RPC and the web
-endpoints use no transport encryption in this build; keep them on a trusted
-private LAN or place a proper VPN/TLS layer in front. Exact-IP Windows Firewall
-rules are the RPC security boundary.
+Use the same 0.4.1 installer on every GPU PC before resuming jobs. The RPC
+protocol changed. The first load recreates the worker cache. Older b10488
+files stay in their original directory and can still occupy disk space.
+
+The worker now checks the coordinator's IP before reading RPC data. The
+Windows Firewall rule must also match that IP. RPC and shared HTTP endpoints
+have no transport encryption. Keep the network private, allow only trusted
+clients and never forward ports 50052, 9835, 8080, 8090 or 8091. Load only
+trusted GGUF models and templates. For details see the [advisory review](scripts/security/README.md).
 
 ## Rebuild
 
-With Inno Setup 6 installed and the Control Center frontend already built:
+Building the installer needs internet access for live checks. Installed PCs
+can run offline. Use Windows x64, Git, Visual Studio 2022 C++ Build Tools with
+CMake and a Windows SDK, Node.js 24, npm, pnpm 11.25.0 and Inno Setup 6.
+Run in PowerShell 7 in the project root. The checked-in chat files are
+verified against their manifest. If chat inputs changed, rebuild with
+`chat\Build-ChatUi.ps1` before the runtime step.
 
 ```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File '.\scripts\Test-ControlCenterModelStatus.ps1'
+& '.\scripts\Test-DependencySecurity.ps1'
+& '.\scripts\Install-LlamaCpp.ps1'
+pnpm --dir dashboard install --frozen-lockfile
+pnpm --dir dashboard test
+pnpm --dir dashboard run lint
+& '.\scripts\Test-ControlCenterModelStatus.ps1'
+& '.\scripts\Test-ControlCenterDevices.ps1'
+& '.\scripts\Test-ControlCenterApi.ps1'
+& '.\scripts\Test-WorkerManagement.ps1'
+& '.\scripts\Test-PrepareGPUmatesChatUi.ps1'
+& '.\scripts\Test-ChatTelemetryCors.ps1'
 & '.\installer\unified\Build-UnifiedInstaller.ps1'
+& '.\scripts\Test-UnifiedInstaller.ps1'
 ```
 
-The reproducible setup source is `installer\unified\GPUmatesUnified.iss`.
+The installer scripts audit both full dependency graphs, compare the live
+NVD feed with the review table, query OSV, verify the native manifest and
+chat assets, then rebuild both dashboard interfaces from the frozen lockfile.
+A failed check blocks packaging. Keep using the wrapper script so the gates
+run. The GitHub workflow runs dependency checks on pushes, pull requests and
+Mondays after it is pushed to a repository with Actions enabled.
+
+For the optional GPU test, place the [upstream test model](https://huggingface.co/ggml-org-dev/stories15M/resolve/main/stories15M.gguf)
+at `results/stories15M.gguf`. Run `node scripts/test-inference.mjs` on a
+Windows PC with an NVIDIA GPU. It verifies the upstream SHA-256, uses
+loopback and temporary settings, loads the model, generates tokens and
+unloads in local and RPC modes. Add `--browser` with Playwright available
+and Edge installed to verify sign-in and chat rendering.

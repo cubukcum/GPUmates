@@ -42,6 +42,9 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Source: "{#ProjectRoot}\dist\coordinator\GPUmates-Coordinator.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#ProjectRoot}\runtime\llama-server.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "{#ProjectRoot}\runtime\*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\LICENSE-LLVM-OpenMP"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\gpumates-runtime.json"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\scripts\Test-RuntimeIntegrity.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\GPUmates.Telemetry.psm1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\Start-GPUmatesControlCenter.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\Start-ModelRouter.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion

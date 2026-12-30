@@ -1,284 +1,297 @@
 "use client";
 
-import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
-
-type GpuMetrics = {
-  index: number;
-  name: string;
-  uuid?: string;
-  utilizationPct: number | null;
-  memoryUsedMiB: number | null;
-  memoryTotalMiB: number | null;
-  temperatureC: number | null;
-  powerDrawW: number | null;
-  powerLimitW?: number | null;
-  fanPct?: number | null;
-  graphicsClockMHz?: number | null;
-  memoryClockMHz?: number | null;
-};
-
-type SystemMetrics = {
-  cpuUtilizationPct?: number | null;
-  memoryUsedBytes?: number | null;
-  memoryTotalBytes?: number | null;
-  networkRxBytesPerSec?: number | null;
-  networkTxBytesPerSec?: number | null;
-  uptimeSeconds?: number | null;
-};
-
-type NodeMetrics = {
-  online: boolean;
-  timestamp?: string;
-  node: { name: string; ip: string; role: string };
-  gpu: GpuMetrics[];
-  system?: SystemMetrics;
-  error?: string;
-};
-
-type ClusterSnapshot = {
-  schemaVersion: number;
-  timestamp: string;
-  nodes: NodeMetrics[];
-  totals?: {
-    gpuCount?: number;
-    gpuMemoryUsedMiB?: number;
-    gpuMemoryTotalMiB?: number;
-    weightedGpuUtilizationPct?: number;
-  };
-  llama?: Record<string, unknown> | null;
-};
-
-type ConnectionState = "locked" | "connecting" | "live" | "stale" | "denied";
+import { memo, useEffect, useState } from "react";
+import {
+  addSample, filterDevices, gpuId, issueText, needsAttention, readCluster, summarize,
+  type Cluster, type Device, type Gpu, type History,
+} from "./metrics";
 
 const STORAGE_KEY = "gpumates-dashboard-key";
 const HISTORY_LIMIT = 450;
+const POLL_MS = 2_000;
 
-const finite = (value: unknown, fallback = 0) => {
-  const parsed = typeof value === "number" ? value : Number(value);
-  return Number.isFinite(parsed) ? parsed : fallback;
-};
+type Credentials = { key: string; remember: boolean };
+type Reading = { snapshot: Cluster; history: History };
 
-const formatGiB = (mib: unknown) => `${(finite(mib) / 1024).toFixed(1)}`;
-
-const formatBytes = (bytes: unknown) => {
-  if (bytes == null) return "—";
-  const value = finite(bytes);
-  if (value >= 1024 ** 3) return `${(value / 1024 ** 3).toFixed(1)} GB`;
-  if (value >= 1024 ** 2) return `${(value / 1024 ** 2).toFixed(1)} MB`;
-  if (value >= 1024) return `${(value / 1024).toFixed(0)} KB`;
-  return `${Math.round(value)} B`;
-};
-
-const firstString = (...values: unknown[]) => values.find((value): value is string => typeof value === "string" && value.length > 0);
-
-function parseLlama(llama: ClusterSnapshot["llama"]) {
-  if (!llama) return { online: false, model: "No model detected", state: "ROUTER OFFLINE", speed: null as number | null, publicUrl: null as string | null };
-  const modelRecord = llama.models as Record<string, unknown> | undefined;
-  const modelList = Array.isArray(llama.models) ? llama.models : Array.isArray(modelRecord?.data) ? modelRecord.data : [];
-  const activeId = firstString(llama.activeModel, llama.model);
-  const loadedModel = modelList.find((entry) => {
-    const item = entry as Record<string, unknown>;
-    return item.status === "loaded" || (activeId && item.id === activeId);
-  }) as Record<string, unknown> | undefined;
-  const model = activeId ?? firstString(loadedModel?.id, loadedModel?.name) ?? "No model loaded";
-  const speedCandidate = llama.generationTokensPerSecond ?? llama.tokensPerSecond ?? llama.predictedTokensPerSecond;
-  const speed = speedCandidate == null ? null : finite(speedCandidate, Number.NaN);
-  const publicUrl = firstString(llama.publicUrl) ?? null;
-  return { online: llama.online !== false, model, state: loadedModel || activeId ? "MODEL READY" : "ROUTER READY", speed: Number.isFinite(speed) ? speed : null, publicUrl };
+function readKey(): Credentials | null {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved) return { key: saved, remember: true };
+    const key = sessionStorage.getItem(STORAGE_KEY);
+    if (key) return { key, remember: false };
+  } catch { /* Storage can be disabled on managed PCs. */ }
+  return null;
 }
 
-function Sparkline({ values, color = "#9ee76f" }: { values: number[]; color?: string }) {
-  const canvasRef = useRef<HTMLCanvasElement>(null);
-
-  useEffect(() => {
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-    const context = canvas.getContext("2d");
-    if (!context) return;
-
-    const render = () => {
-      const rect = canvas.getBoundingClientRect();
-      const ratio = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.max(1, Math.round(rect.width * ratio));
-      canvas.height = Math.max(1, Math.round(rect.height * ratio));
-      context.setTransform(ratio, 0, 0, ratio, 0, 0);
-      context.clearRect(0, 0, rect.width, rect.height);
-
-      context.strokeStyle = "rgba(221,238,220,.08)";
-      context.lineWidth = 1;
-      for (let index = 1; index < 4; index += 1) {
-        const y = (rect.height / 4) * index;
-        context.beginPath(); context.moveTo(0, y); context.lineTo(rect.width, y); context.stroke();
-      }
-      if (values.length < 2) return;
-
-      const points = values.slice(-HISTORY_LIMIT);
-      const step = rect.width / Math.max(points.length - 1, 1);
-      const yFor = (value: number) => rect.height - Math.min(100, Math.max(0, value)) / 100 * (rect.height - 5) - 2;
-      const gradient = context.createLinearGradient(0, 0, 0, rect.height);
-      gradient.addColorStop(0, "rgba(158,231,111,.25)"); gradient.addColorStop(1, "rgba(158,231,111,0)");
-      context.beginPath(); context.moveTo(0, rect.height); points.forEach((value, index) => context.lineTo(index * step, yFor(value))); context.lineTo(rect.width, rect.height); context.closePath(); context.fillStyle = gradient; context.fill();
-      context.beginPath(); points.forEach((value, index) => index === 0 ? context.moveTo(0, yFor(value)) : context.lineTo(index * step, yFor(value)));
-      context.strokeStyle = color; context.lineWidth = 1.6; context.lineJoin = "round"; context.stroke();
-    };
-
-    render();
-    const observer = new ResizeObserver(render); observer.observe(canvas);
-    return () => observer.disconnect();
-  }, [values, color]);
-
-  return <canvas className="sparkCanvas" ref={canvasRef} role="img" aria-label="Recent GPU utilization chart" />;
+function saveKey(credentials: Credentials | null) {
+  try {
+    localStorage.removeItem(STORAGE_KEY);
+    sessionStorage.removeItem(STORAGE_KEY);
+    if (credentials) {
+      const { key, remember } = credentials;
+      (remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, key);
+    }
+  } catch { /* Keep the live session usable without browser storage. */ }
 }
 
-function AccessGate({ state, message, onConnect }: { state: ConnectionState; message: string; onConnect: (key: string, remember: boolean) => void }) {
+function Brand() {
+  return (
+    <div className="brand">
+      <span aria-hidden="true">
+        <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M12 3 2 8l10 5 10-5-10-5ZM2 12l10 5 10-5M2 16l10 5 10-5" />
+        </svg>
+      </span>
+      GPUmates
+    </div>
+  );
+}
+
+function AccessGate({ checking, message, connect }: {
+  checking: boolean;
+  message: string;
+  connect: (credentials: Credentials) => void;
+}) {
   const [key, setKey] = useState("");
   const [remember, setRemember] = useState(false);
-  const submit = (event: FormEvent) => { event.preventDefault(); if (key.trim()) onConnect(key.trim(), remember); };
+
   return (
     <main className="accessShell">
-      <div className="accessGlow" />
       <section className="accessCard" aria-labelledby="access-title">
-        <span className="accessMark">G</span>
-        <p className="eyebrow"><span>PRIVATE LAN</span> GPU CLUSTER</p>
-        <h1 id="access-title">Enter the<br /><em>observatory.</em></h1>
-        <p className="accessIntro">Use the dashboard key created during setup. Metrics are read-only and stay inside your network.</p>
-        <form onSubmit={submit}>
+        <header className="row"><Brand /><span className="lan">Private LAN</span></header>
+        <h1 id="access-title">Device monitor</h1>
+        <p>Enter the DashboardKey from the coordinator to view read-only GPU and PC metrics.</p>
+        <form onSubmit={(event) => {
+          event.preventDefault();
+          if (key.trim()) connect({ key: key.trim(), remember });
+        }}>
           <label htmlFor="dashboard-key">Dashboard access key</label>
-          <div className="keyRow"><input id="dashboard-key" type="password" value={key} onChange={(event) => setKey(event.target.value)} autoComplete="current-password" placeholder="Paste access key" autoFocus /><button disabled={!key.trim() || state === "connecting"}>{state === "connecting" ? "Checking…" : "Connect"}</button></div>
-          <label className="remember"><input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} /><span>Remember on this browser</span></label>
+          <input id="dashboard-key" type="password" value={key} onChange={(event) => setKey(event.target.value)}
+            autoComplete="current-password" placeholder="Paste access key" disabled={checking} required />
+          <label className="remember">
+            <input type="checkbox" checked={remember} onChange={(event) => setRemember(event.target.checked)} />
+            Remember on this browser
+          </label>
+          {message && <p className="notice" role="alert">{message}</p>}
+          <button className="primary" disabled={!key.trim() || checking}>{checking ? "Connecting…" : "Connect"}</button>
         </form>
-        {message && <p className={`accessMessage ${state === "denied" ? "error" : ""}`}>{message}</p>}
-        <footer><span>GPUmates</span><span>LAN only · read-only</span></footer>
       </section>
+    </main>
+  );
+}
+
+const measure = (value: number | null | undefined, unit: string) =>
+  value == null || !Number.isFinite(value) ? "—" : `${Math.round(value)}${unit}`;
+
+const memory = (mib: number | null) => mib == null ? "—" : (mib / 1024).toFixed(1);
+
+function rate(bytes: number | null | undefined) {
+  if (bytes == null) return "—";
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(1)} GiB/s`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB/s`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KiB/s`;
+  return `${Math.round(bytes)} B/s`;
+}
+
+const Sparkline = memo(function Sparkline({ values }: { values?: number[] }) {
+  if (!values?.length) return null;
+  const series = values.length === 1 ? [values[0], values[0]] : values;
+  const points = series.map((load, index) =>
+    `${index * 200 / (series.length - 1)},${38 - Math.max(0, Math.min(100, load)) * 0.36}`
+  ).join(" ");
+  return (
+    <svg className="spark" viewBox="0 0 200 40" preserveAspectRatio="none" role="img" aria-label="Recent GPU load">
+      <path d={`M0 40 L${points} L200 40 Z`} fill="currentColor" opacity=".10" />
+      <polyline points={points} stroke="currentColor" fill="none" strokeWidth="1.7" strokeLinejoin="round" vectorEffect="non-scaling-stroke" />
+    </svg>
+  );
+});
+
+function GpuRow({ gpu, samples }: { gpu: Gpu; samples?: number[] }) {
+  const { memoryUsedMiB: used, memoryTotalMiB: total } = gpu;
+  return (
+    <section className="gpuRow">
+      <h3><span>GPU {gpu.index}</span>{gpu.name}</h3>
+      <div className="meters">
+        <div>
+          <div className="row"><span>Load</span><strong>{measure(gpu.utilizationPct, "%")}</strong></div>
+          <div className="chart"><Sparkline values={samples} /></div>
+        </div>
+        <div>
+          <div className="row"><span>VRAM</span><strong>{memory(used)} / {memory(total)} GiB</strong></div>
+          <div className="bar">
+            {used != null && total != null && total > 0 &&
+              <i style={{ width: `${Math.min(100, used / total * 100)}%` }} />}
+          </div>
+        </div>
+      </div>
+      <div className="stats">
+        <span>Temp <strong>{measure(gpu.temperatureC, " °C")}</strong></span>
+        <span>Power <strong>{measure(gpu.powerDrawW, " W")}</strong></span>
+        <span>Fan <strong>{measure(gpu.fanPct, "%")}</strong></span>
+      </div>
+    </section>
+  );
+}
+
+function DeviceCard({ device, history }: { device: Device; history: History }) {
+  const { node, online, gpu, system } = device;
+  const ram = system?.memoryTotalBytes && system.memoryUsedBytes != null
+    ? system.memoryUsedBytes / system.memoryTotalBytes * 100 : null;
+  const issue = needsAttention(device);
+  return (
+    <article className="device">
+      <header className="row">
+        <div>
+          <h2>{node.name}</h2>
+          <span className="identity">{node.role === "coordinator" ? "Coordinator" : "Worker"} · {node.ip}</span>
+        </div>
+        <span className={`badge${issue ? " warning" : ""}`}>{!online ? "Offline" : issue ? "No GPU" : "Online"}</span>
+      </header>
+      {issue ? <p className="notice">{issueText(device)}</p> :
+        gpu.map((card) => {
+          const id = gpuId(device, card);
+          return <GpuRow key={id} gpu={card} samples={history[id]} />;
+        })}
+      {online && system && <footer className="stats">
+        <span>CPU <strong>{measure(system.cpuUtilizationPct, "%")}</strong></span>
+        <span>RAM <strong>{measure(ram, "%")}</strong></span>
+        <span title="Download">↓ <strong>{rate(system.networkRxBytesPerSec)}</strong></span>
+        <span title="Upload">↑ <strong>{rate(system.networkTxBytesPerSec)}</strong></span>
+      </footer>}
+    </article>
+  );
+}
+
+function Monitor({ reading, message, lock, retry }: {
+  reading: Reading; message: string; lock: () => void; retry: () => void;
+}) {
+  const [query, setQuery] = useState("");
+  const [issuesOnly, setIssuesOnly] = useState(false);
+  const { snapshot, history } = reading;
+  const { nodes } = snapshot;
+  const summary = summarize(snapshot);
+  const issues = nodes.filter(needsAttention).length;
+  const devices = filterDevices(nodes, query, issuesOnly);
+  const updated = new Date(snapshot.timestamp).toLocaleTimeString();
+
+  return (
+    <main className="shell">
+      <header className="topbar row">
+        <Brand />
+        <div className="actions">
+          <button onClick={lock} title="Forget the dashboard key on this browser">Lock</button>
+          {summary.chat && <a className="primary" href={summary.chat} target="_blank" rel="noreferrer">Open chat ↗</a>}
+        </div>
+      </header>
+      <div className="heading row">
+        <h1>Device monitor</h1>
+        <span className="updated">{message ? "Last sample" : "Updated"} {updated}</span>
+      </div>
+      {message && <div className="notice row" role="alert"><span>{message} Showing the last readings.</span><button onClick={retry}>Retry now</button></div>}
+      <section className="summary" aria-label="Cluster summary">
+        <div><span>PCs online</span><strong>{summary.online} <small>/ {nodes.length}</small></strong></div>
+        <div><span>GPU load · {summary.gpuCount} GPU{summary.gpuCount !== 1 && "s"}</span><strong>{measure(summary.load, "%")}</strong></div>
+        <div><span>VRAM used</span><strong>{memory(summary.used)} <small>/ {memory(summary.total)} GiB</small></strong></div>
+        <div><span>Model</span><strong className="model" title={summary.model}>{summary.model}</strong>
+          {summary.speed != null && <small>{summary.speed.toFixed(1)} tok/s</small>}</div>
+      </section>
+      <div className="toolbar row">
+        <div className="filters" role="group" aria-label="Telemetry status">
+          <button aria-pressed={!issuesOnly} onClick={() => setIssuesOnly(false)}>All devices ({nodes.length})</button>
+          <button aria-pressed={issuesOnly} onClick={() => setIssuesOnly(true)}>Needs attention ({issues})</button>
+        </div>
+        <input type="search" placeholder="Find a PC, IP or GPU" aria-label="Find a PC, IP or GPU" value={query} onChange={(event) => setQuery(event.target.value)} />
+      </div>
+      <section className="deviceGrid" aria-label="Devices">
+        {devices.map((device) => <DeviceCard key={device.node.ip} device={device} history={history} />)}
+        {!devices.length && <div className="empty">
+          <span>{query.trim() ? "No matching devices." : issuesOnly ? "All devices are reporting GPU metrics." : "No devices configured."}</span>
+          {(query || issuesOnly) && <button onClick={() => { setQuery(""); setIssuesOnly(false); }}>Show all devices</button>}
+        </div>}
+      </section>
+      <footer className="hint">Read-only telemetry · Online means the PC is reporting metrics. Check RPC availability in the Control Center.</footer>
     </main>
   );
 }
 
 export default function Dashboard() {
-  const [snapshot, setSnapshot] = useState<ClusterSnapshot | null>(null);
-  const [accessKey, setAccessKey] = useState("");
-  const [connection, setConnection] = useState<ConnectionState>("locked");
+  // Undefined restores this browser's saved credentials once. Null means explicitly locked.
+  const [credentials, setCredentials] = useState<Credentials | null>();
+  const [reading, setReading] = useState<Reading | null>(null);
   const [message, setMessage] = useState("");
-  const [history, setHistory] = useState<Record<string, number[]>>({});
-  const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
-  const requestInFlight = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+
+  function lock(reason = "") {
+    saveKey(null);
+    setCredentials(null);
+    setReading(null);
+    setMessage(reason);
+  }
 
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY) || sessionStorage.getItem(STORAGE_KEY) || "";
-    if (saved) { setAccessKey(saved); setConnection("connecting"); }
-  }, []);
+    if (credentials === null) return;
+    const session = credentials ?? readKey();
+    if (!session) return;
+    const { key } = session;
+    let stopped = false;
+    let failures = 0;
+    let timer: number | undefined;
+    let pending: AbortController | null = null;
+    let shouldSave = !!credentials;
 
-  const fetchSnapshot = useCallback(async (key: string) => {
-    if (!key || requestInFlight.current) return;
-    requestInFlight.current = true;
-    try {
-      const response = await fetch("/api/v1/cluster", { headers: { "X-GPUmates-Key": key }, cache: "no-store" });
-      if (response.status === 401 || response.status === 403) {
-        localStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(STORAGE_KEY);
-        setAccessKey(""); setSnapshot(null); setConnection("denied");
-        setMessage("That key was not accepted. Check the setup key and try again.");
-        return;
-      }
-      if (!response.ok) throw new Error(`Dashboard returned ${response.status}`);
-      const next = await response.json() as ClusterSnapshot;
-      if (!Array.isArray(next.nodes)) throw new Error("Unexpected metrics response");
-      setSnapshot(next); setLastUpdated(new Date()); setConnection("live"); setMessage("");
-      setHistory((current) => {
-        const updated = { ...current };
-        next.nodes.forEach((node) => {
-          const id = node.node?.ip || node.node?.name;
-          const load = finite(node.gpu?.[0]?.utilizationPct);
-          updated[id] = [...(updated[id] ?? []), node.online ? load : 0].slice(-HISTORY_LIMIT);
+    async function poll() {
+      if (stopped || document.hidden || pending) return;
+      window.clearTimeout(timer);
+      const controller = new AbortController();
+      pending = controller;
+      const timeout = window.setTimeout(() => controller.abort(), 12_000);
+      try {
+        const response = await fetch("/api/v1/cluster", {
+          headers: { "X-GPUmates-Key": key }, cache: "no-store", signal: controller.signal,
         });
-        return updated;
-      });
-    } catch (error) {
-      setConnection((current) => current === "live" ? "stale" : "connecting");
-      setMessage(error instanceof Error ? error.message : "Unable to reach the coordinator");
-    } finally {
-      requestInFlight.current = false;
+        if (stopped) return;
+        if (response.status === 401 || response.status === 403) {
+          stopped = true;
+          lock(response.status === 401 ? "Check your DashboardKey and try again." :
+            "This PC is not allowed. Check dashboard access under Sharing on the coordinator.");
+          return;
+        }
+        if (!response.ok) throw new Error("Dashboard unavailable");
+        const next = readCluster(await response.json());
+        if (stopped) return;
+        if (shouldSave) { saveKey(session); shouldSave = false; }
+        setReading((previous) => previous?.snapshot.timestamp === next.timestamp ? previous : {
+          snapshot: next, history: addSample(previous?.history ?? {}, next, HISTORY_LIMIT),
+        });
+        failures = 0;
+        setMessage("");
+      } catch {
+        if (!stopped) {
+          failures++;
+          setMessage("Dashboard unavailable. Retrying automatically.");
+        }
+      } finally {
+        window.clearTimeout(timeout);
+        pending = null;
+        if (!stopped && !document.hidden) {
+          timer = window.setTimeout(poll, POLL_MS * 2 ** Math.min(failures, 3));
+        }
+      }
     }
-  }, []);
 
-  useEffect(() => {
-    if (!accessKey) return;
-    void fetchSnapshot(accessKey);
-    const timer = window.setInterval(() => void fetchSnapshot(accessKey), 2000);
-    return () => window.clearInterval(timer);
-  }, [accessKey, fetchSnapshot]);
+    const resume = () => { if (!document.hidden) void poll(); };
+    resume();
+    document.addEventListener("visibilitychange", resume);
+    return () => {
+      stopped = true;
+      pending?.abort();
+      window.clearTimeout(timer);
+      document.removeEventListener("visibilitychange", resume);
+    };
+  }, [credentials, attempt]);
 
-  const connect = (key: string, remember: boolean) => {
-    localStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(STORAGE_KEY);
-    (remember ? localStorage : sessionStorage).setItem(STORAGE_KEY, key);
-    setMessage(""); setConnection("connecting"); setAccessKey(key);
-  };
-
-  const lock = () => { localStorage.removeItem(STORAGE_KEY); sessionStorage.removeItem(STORAGE_KEY); setAccessKey(""); setSnapshot(null); setConnection("locked"); };
-
-  const nodes = snapshot?.nodes ?? [];
-  const onlineNodes = nodes.filter((node) => node.online).length;
-  const allGpus = nodes.flatMap((node) => node.online ? node.gpu ?? [] : []);
-  const memoryUsed = snapshot?.totals?.gpuMemoryUsedMiB ?? allGpus.reduce((sum, gpu) => sum + finite(gpu.memoryUsedMiB), 0);
-  const memoryTotal = snapshot?.totals?.gpuMemoryTotalMiB ?? allGpus.reduce((sum, gpu) => sum + finite(gpu.memoryTotalMiB), 0);
-  const utilization = snapshot?.totals?.weightedGpuUtilizationPct ?? (allGpus.length ? allGpus.reduce((sum, gpu) => sum + finite(gpu.utilizationPct), 0) / allGpus.length : 0);
-  const llama = useMemo(() => parseLlama(snapshot?.llama), [snapshot?.llama]);
-
-  if (!accessKey || (!snapshot && connection !== "live")) return <AccessGate state={connection} message={message} onConnect={connect} />;
-
-  return (
-    <main className="shell">
-      <header className="topbar">
-        <a className="brand" href="#top" aria-label="GPUmates dashboard home"><span className="brandMark" aria-hidden="true">G</span><span>GPUmates</span><span className="brandSection">Cluster observatory</span></a>
-        <div className="topActions">
-          <span className={`statusPill ${connection === "stale" ? "warning" : ""}`}><i /> {onlineNodes} / {nodes.length} nodes online</span>
-          <button className="keyButton" onClick={lock} title="Forget access key">Lock</button>
-          {llama.publicUrl
-            ? <a className="chatButton" href={llama.publicUrl} target="_blank" rel="noreferrer">Open chat <span>↗</span></a>
-            : <span className="chatButton chatUnavailable" title="The model UI is currently bound to PC1 only">Chat: PC1 only</span>}
-        </div>
-      </header>
-
-      <section className="hero" id="top">
-        <div><p className="eyebrow"><span>{connection === "live" ? "LIVE" : "STALE"}</span> DISTRIBUTED INFERENCE</p><h1>The whole cluster,<br /><em>at a glance.</em></h1><p className="lede">Every GPU, model and machine in one calm, shared view—without leaving your local network.</p></div>
-        <div className="heroStats" aria-label="Cluster summary">
-          <article><span>GPU compute</span><strong>{Math.round(utilization)}<small>%</small></strong><p>Across {allGpus.length} GPU{allGpus.length === 1 ? "" : "s"}</p></article>
-          <article><span>VRAM allocated</span><strong>{formatGiB(memoryUsed)}<small> / {formatGiB(memoryTotal)} GB</small></strong><p>{formatGiB(Math.max(0, memoryTotal - memoryUsed))} GB currently free</p></article>
-          <article><span>Generation</span><strong>{llama.speed == null ? "—" : llama.speed.toFixed(1)}<small> tok/s</small></strong><p>{llama.model}</p></article>
-        </div>
-      </section>
-
-      <section className={`modelStrip ${llama.online ? "" : "offlineStrip"}`} aria-label="Active model">
-        <div className="modelPulse"><span /></div><div className="modelIdentity"><p>LLAMA.CPP ROUTER</p><strong>{llama.model}</strong></div>
-        <div className="modelMeta"><span>{allGpus.length}-GPU cluster</span><span>{formatGiB(memoryTotal)} GB VRAM</span><span>read-only metrics</span></div><p className="modelState">{llama.state}</p>
-      </section>
-
-      <section className="nodesSection">
-        <div className="sectionHeading"><div><p className="eyebrow">NODES</p><h2>GPU fleet</h2></div><p>{lastUpdated ? `Updated ${lastUpdated.toLocaleTimeString()}` : "Waiting for sample"} <span>•</span> every 2 seconds</p></div>
-        <div className="nodeGrid">
-          {nodes.map((node, index) => {
-            const gpu = node.gpu?.[0];
-            const hasLoad = gpu?.utilizationPct != null;
-            const load = finite(gpu?.utilizationPct);
-            const used = finite(gpu?.memoryUsedMiB);
-            const total = finite(gpu?.memoryTotalMiB);
-            const systemUsed = finite(node.system?.memoryUsedBytes);
-            const systemTotal = finite(node.system?.memoryTotalBytes);
-            return (
-              <article className={`nodeCard ${node.online ? "" : "nodeOffline"}`} key={node.node.ip || node.node.name}>
-                <header><div><p>{node.node.role || `WORKER ${String(index).padStart(2, "0")}`}</p><h3>{node.node.name}</h3><span>{node.node.ip}</span></div><span className="online"><i /> {node.online ? "ONLINE" : "OFFLINE"}</span></header>
-                {node.online && gpu ? <>
-                  <div className="gpuTitle"><span>GPU {gpu.index ?? 0}</span><strong>{gpu.name}</strong></div>
-                  <div className="utilRow"><div className="dial" style={{ "--value": `${Math.min(100, load) * 3.6}deg` } as React.CSSProperties}><div><strong>{hasLoad ? Math.round(load) : "—"}</strong><span>{hasLoad ? "%" : ""}</span><small>GPU LOAD</small></div></div><div className="sparkPanel"><p>UTILIZATION · 15 MIN</p><Sparkline values={history[node.node.ip] ?? [load, load]} /></div></div>
-                  <div className="vramBlock"><p><span>VRAM</span><strong>{formatGiB(used)} <small>/ {formatGiB(total)} GB</small></strong></p><div><i style={{ width: `${total ? Math.min(100, used / total * 100) : 0}%` }} /></div></div>
-                  <div className="metricRow"><div><span>Temperature</span><strong>{gpu.temperatureC == null ? "—" : Math.round(finite(gpu.temperatureC))}<small>{gpu.temperatureC == null ? "" : "°C"}</small></strong></div><div><span>Power draw</span><strong>{gpu.powerDrawW == null ? "—" : Math.round(finite(gpu.powerDrawW))}<small>{gpu.powerDrawW == null ? "" : " W"}</small></strong></div><div><span>Fan</span><strong>{gpu.fanPct == null ? "—" : Math.round(finite(gpu.fanPct))}<small>{gpu.fanPct == null ? "" : "%"}</small></strong></div></div>
-                  <div className="systemRow"><span>CPU <strong>{node.system?.cpuUtilizationPct == null ? "—" : `${Math.round(finite(node.system.cpuUtilizationPct))}%`}</strong></span><span>RAM <strong>{systemTotal ? `${(systemUsed / systemTotal * 100).toFixed(0)}%` : "—"}</strong></span><span>NET ↓ <strong>{formatBytes(node.system?.networkRxBytesPerSec)}{node.system?.networkRxBytesPerSec == null ? "" : "/s"}</strong></span><span>↑ <strong>{formatBytes(node.system?.networkTxBytesPerSec)}{node.system?.networkTxBytesPerSec == null ? "" : "/s"}</strong></span></div>
-                </> : <div className="offlineBody"><strong>Node unavailable</strong><p>{node.error || "The telemetry agent did not answer this sample."}</p><span>Last checked {new Date(snapshot?.timestamp ?? Date.now()).toLocaleTimeString()}</span></div>}
-              </article>
-            );
-          })}
-        </div>
-      </section>
-      <footer><span>GPUmates / LAN only</span><span>{connection === "stale" ? "Showing last good sample" : "Read-only telemetry"}</span></footer>
-    </main>
-  );
+  if (!reading) return <AccessGate checking={!!credentials && !message} message={message}
+    connect={(session) => { setMessage(""); setCredentials(session); }} />;
+  return <Monitor reading={reading} message={message} lock={() => lock()} retry={() => setAttempt((n) => n + 1)} />;
 }

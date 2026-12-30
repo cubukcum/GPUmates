@@ -8,7 +8,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $ResolvedRuntimeConfigPath = (Resolve-Path -LiteralPath $RuntimeConfigPath -ErrorAction Stop).Path
-$RuntimeConfiguration = Get-Content -LiteralPath $ResolvedRuntimeConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+$RuntimeConfiguration = Get-Content -LiteralPath $ResolvedRuntimeConfigPath -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
 if ($RuntimeConfiguration.schemaVersion -ne 1) {
     throw 'Unsupported GPUmates router runtime configuration version.'
 }

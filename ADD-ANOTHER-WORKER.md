@@ -5,7 +5,7 @@ GPUmates llama.cpp RPC cluster.
 
 ## Recommended no-PowerShell path
 
-Use the same `GPUmates-Setup-0.3.0.exe` on every new GPU PC:
+Use the same `GPUmates-Setup-0.4.1.exe` on every new GPU PC:
 
 1. Reserve a unique private IPv4 address for the new PC in the router/DHCP
    settings. Keep PC1 at `172.25.50.14`; for example, PC2 may use
@@ -16,14 +16,12 @@ Use the same `GPUmates-Setup-0.3.0.exe` on every new GPU PC:
    Leave **Start GPUmates Worker now** selected.
 4. Paste only PC1's **Agent key** into the first telemetry prompt. Keep both
    visible worker windows open; RPC uses TCP 50052 and telemetry uses TCP 9835.
-5. On PC1, open **GPUmates Coordinator -> GPU nodes**, enter the same name and
-   IP under **Add an installed GPU PC**, and choose **Add worker**.
-6. Wait for both **RPC compute** and **Telemetry** to report **ONLINE**. Keep the
-   worker selected and save the selection if prompted.
-7. Under **Sharing**, keep the complete exact-IP lists for chat and dashboard
-   viewers, choose **Apply sharing & firewall**, and approve UAC. Adding a
-   worker drafts its IP into both lists, but does not change PC1's firewall
-   until this button is used.
+5. On PC1, open **GPUmates Coordinator → Devices → Add worker**. Enter the
+   name and IP, or paste the line copied from **GPUmates Worker Status**.
+6. Check that **Compute (RPC)** shows **Available**. Use **Troubleshoot** if
+   the worker is offline. Start the dashboard to see live GPU readings.
+7. If this PC also needs browser access, check its permissions under
+   **Sharing**, choose **Apply sharing & firewall**, and approve UAC.
 8. Start or restart the router so it uses the selected worker. Other approved
    PCs open `http://172.25.50.14:8080` with the Llama API key and
    `http://172.25.50.14:8090` with the Dashboard key. Browser-only PCs install
@@ -44,7 +42,7 @@ not need them for normal operation.
 
 All machines may stay on Windows 11. Use wired Ethernet on the same trusted
 LAN, reserve each address in the router's DHCP settings, and keep every machine
-on the same pinned llama.cpp build (`b10488`).
+on the same pinned llama.cpp build (`b13810`).
 
 The new PC does not need its own GGUF model file. PC1 sends the tensor portions
 needed for remote computation while the worker is connected. The commands
@@ -53,20 +51,12 @@ crosses the LAN only on its first load.
 
 ## 1. Prepare the new PC
 
-Copy the reusable GPUmates worker bundle or these items to the new PC:
-
-```text
-scripts/
-downloads/
-checksums.sha256
-```
-
-Extract them into one `GPUmates` folder. Open a normal PowerShell window in
-that folder and run:
+Run the unified installer as **GPU Worker**. The following optional steps
+are for a manual source checkout with the patched release runtime already
+built. See the [build instructions](UNIFIED-INSTALLER.md#rebuild).
 
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
-.\scripts\Install-LlamaCpp.ps1
 .\scripts\Get-NetworkInfo.ps1
 nvidia-smi
 ```
@@ -120,7 +110,7 @@ folder:
 ```powershell
 Set-ExecutionPolicy -Scope Process Bypass -Force
 $NewWorkerIP = Read-Host 'Enter this PC IPv4 address'
-.\scripts\Start-Worker.ps1 -WorkerIP $NewWorkerIP -EnableCache
+.\scripts\Start-Worker.ps1 -CoordinatorIP 172.25.50.14 -WorkerIP $NewWorkerIP -EnableCache
 ```
 
 Leave the window open. It should identify the GPU as `CUDA0`. Press `Ctrl+C`
@@ -128,7 +118,7 @@ whenever the owner wants to stop sharing the GPU.
 
 `-EnableCache` requires the owner's agreement because raw tensor files remain
 on the worker and use several gigabytes of disk. The cache location is normally
-`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc`. Omit the switch for a
+`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc`. Omit the switch for a
 borrowed or untrusted PC.
 
 ## 5. Test every worker from PC1
@@ -219,8 +209,8 @@ start the agent from a normal window with the agent key supplied by PC1:
 
 On PC1, add another object to the `nodes` array in
 `config/telemetry-nodes.json`, using the new fixed address, port `9835`, and
-role `worker`. Restart the dashboard; the UI creates another node card
-automatically. If the new PC owner should also view the dashboard, include its
+role `worker`. The dashboard picks up the new PC on its next refresh.
+If the new PC owner should also view the dashboard, include its
 address in both `dashboard.allowedClientIps` and the complete
 `Configure-DashboardFirewall.ps1 -ClientIPs` list. See
 [DASHBOARD-LAN-SETUP.md](DASHBOARD-LAN-SETUP.md) for the security details.
@@ -235,7 +225,7 @@ address in both `dashboard.allowedClientIps` and the complete
    ```
 
 3. If caching was enabled, remove
-   `%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc` only if the
+   `%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc` only if the
    owner no longer wants its cached tensors.
 4. Delete the worker's `GPUmates` folder if llama.cpp is no longer needed.
 5. Remove its address from PC1's `$Workers` and `$Clients` arrays.
@@ -262,9 +252,9 @@ Official reference: [llama.cpp RPC documentation](https://github.com/ggml-org/ll
   its IP has not changed, and the firewall command was run as Administrator.
 - **Wrong or missing GPU:** run `nvidia-smi`, update the NVIDIA driver, and make
   sure the worker reports `CUDA0`.
-- **Protocol or loading error:** verify that all PCs use exactly build `b10488`.
+- **Protocol or loading error:** verify that all PCs use exactly build `b13810`.
 - **Slow first model startup:** the first cache-enabled load must still send
   tensors over Ethernet. Later loads should be much faster; confirm the worker
   window says caching is enabled and that
-  `%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc` is
+  `%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc` is
   growing during the first load.

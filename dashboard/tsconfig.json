@@ -18,6 +18,7 @@
     }
   },
   "include": [
+    ".wrangler/runtime.d.ts",
     "next-env.d.ts",
     "**/*.ts",
     "**/*.tsx",

@@ -28,13 +28,39 @@ if ($DashboardUri.Host -ne 'localhost') {
 }
 $NormalizedDashboardUrl = $DashboardUri.GetLeftPart([UriPartial]::Authority)
 
+# Check the full path, including parents, before reading or writing each asset.
+# Direct filesystem calls avoid thousands of provider lookups on a split UI.
+function Assert-OrdinaryPath {
+    param([Parameter(Mandatory)][string]$Path)
+    $CurrentPath = $Path
+    while ($CurrentPath) {
+        try {
+            if ([IO.File]::GetAttributes($CurrentPath) -band [IO.FileAttributes]::ReparsePoint) {
+                throw "Chat UI paths cannot use a symbolic link or junction: $CurrentPath"
+            }
+        }
+        catch [IO.FileNotFoundException], [IO.DirectoryNotFoundException] {
+            # A new destination may not exist yet. Still check each parent.
+        }
+        $CurrentPath = [IO.Path]::GetDirectoryName($CurrentPath)
+    }
+}
+
 if ([string]::IsNullOrWhiteSpace($TemplateRoot)) {
     $TemplateRoot = Join-Path (Split-Path -Parent $PSScriptRoot) 'chat\static'
 }
-if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
-    $OutputRoot = Join-Path $env:LOCALAPPDATA 'GPUmates\Coordinator\ChatUi'
-}
 $SourceRoot = (Resolve-Path -LiteralPath $TemplateRoot -ErrorAction Stop).Path.TrimEnd('\', '/')
+$ManifestPath = Join-Path $SourceRoot 'gpumates-build.json'
+Assert-OrdinaryPath -Path $ManifestPath
+$Build = Get-Content -LiteralPath $ManifestPath -Raw | ConvertFrom-Json
+if ($Build.schemaVersion -ne 2 -or @($Build.files).Count -lt 1) {
+    throw 'The installed chat manifest is invalid. Run GPUmates Setup again.'
+}
+# A new directory per manifest keeps assets left by older installations out of the web root.
+if ([string]::IsNullOrWhiteSpace($OutputRoot)) {
+    $Revision = (Get-FileHash -LiteralPath $ManifestPath).Hash.Substring(0,16)
+    $OutputRoot = Join-Path $env:LOCALAPPDATA "GPUmates\Coordinator\ChatUi-$Revision"
+}
 $DestinationRoot = [IO.Path]::GetFullPath($OutputRoot).TrimEnd('\', '/')
 $SourcePrefix = $SourceRoot + [IO.Path]::DirectorySeparatorChar
 $DestinationPrefix = $DestinationRoot + [IO.Path]::DirectorySeparatorChar
@@ -45,51 +71,57 @@ if ($DestinationRoot -eq [IO.Path]::GetPathRoot($DestinationRoot).TrimEnd('\', '
     throw 'Chat UI output must be a separate dedicated directory, outside the template directory.'
 }
 
-function Assert-OrdinaryPath {
-    param([Parameter(Mandatory)][string]$Path)
-    $CurrentPath = $Path
-    while (-not [string]::IsNullOrWhiteSpace($CurrentPath)) {
-        if (Test-Path -LiteralPath $CurrentPath) {
-            $Item = Get-Item -LiteralPath $CurrentPath -Force
-            if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-                throw "Chat UI paths cannot use a symbolic link or junction: $CurrentPath"
-            }
+Assert-OrdinaryPath -Path $DestinationRoot
+$Files = @{}
+foreach ($Entry in $Build.files) {
+    $Path = [string]$Entry.path
+    if ($Path -notmatch '^[a-z0-9_][a-z0-9_./-]*$' -or $Path.Split('/') -contains '..' -or
+        $Path.Split('/') -contains '.' -or $Path.Contains('//') -or $Files.ContainsKey($Path) -or
+        [string]$Entry.sha256 -notmatch '^[a-f0-9]{64}$') {
+        throw 'Invalid path in the chat manifest.'
+    }
+    $Files[$Path] = $Entry.sha256
+}
+if (-not $Files.ContainsKey('index.html')) { throw 'Missing index in chat manifest.' }
+[void][IO.Directory]::CreateDirectory($DestinationRoot)
+$Templates = @{}
+$Digest = [Security.Cryptography.SHA256]::Create()
+try {
+    foreach ($RelativePath in $Files.Keys) {
+        $SourcePath = [IO.Path]::GetFullPath([IO.Path]::Combine($SourceRoot, $RelativePath))
+        $TargetPath = [IO.Path]::GetFullPath([IO.Path]::Combine($DestinationRoot, $RelativePath))
+        if (-not $SourcePath.StartsWith($SourcePrefix, [StringComparison]::OrdinalIgnoreCase) -or
+            -not $TargetPath.StartsWith($DestinationPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'A chat asset resolved outside its designated directory.'
         }
-        $CurrentPath = Split-Path -Parent $CurrentPath
+        Assert-OrdinaryPath -Path $SourcePath
+        $Bytes = [IO.File]::ReadAllBytes($SourcePath)
+        $Hash = [BitConverter]::ToString($Digest.ComputeHash($Bytes)).Replace('-', '')
+        if ($Hash -ne $Files[$RelativePath]) {
+            throw "Chat asset failed verification: $RelativePath. Run GPUmates Setup again."
+        }
+        if ($RelativePath -in @('index.html', 'sw.js', 'service-worker.js')) {
+            $Templates[$RelativePath] = [Text.Encoding]::UTF8.GetString($Bytes)
+            continue
+        }
+        Assert-OrdinaryPath -Path $TargetPath
+        $Existing = [IO.FileInfo]::new($TargetPath)
+        if ($Existing.Exists -and $Existing.Length -eq $Bytes.Length) {
+            $ExistingHash = [BitConverter]::ToString($Digest.ComputeHash([IO.File]::ReadAllBytes($TargetPath))).Replace('-', '')
+            if ($ExistingHash -eq $Hash) { continue }
+        }
+        # Write the same bytes that passed verification.
+        [void][IO.Directory]::CreateDirectory($Existing.DirectoryName)
+        [IO.File]::WriteAllBytes($TargetPath, $Bytes)
+        [IO.File]::SetLastWriteTimeUtc($TargetPath, [IO.File]::GetLastWriteTimeUtc($SourcePath))
     }
 }
+finally { $Digest.Dispose() }
 
-Assert-OrdinaryPath -Path $SourceRoot
-Assert-OrdinaryPath -Path $DestinationRoot
-$IndexSource = Join-Path $SourceRoot 'index.html'
-$IndexTemplate = [IO.File]::ReadAllText($IndexSource)
+$IndexTemplate = $Templates['index.html']
 if (-not $IndexTemplate.Contains('__GPUMATES_DASHBOARD_URL__')) {
     throw 'The bundled chat index is missing its dashboard placeholder. Rebuild the chat UI.'
 }
-$SourceItems = @(Get-ChildItem -LiteralPath $SourceRoot -Recurse -Force)
-foreach ($Item in $SourceItems) {
-    if (($Item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-        throw "Chat UI templates cannot contain symbolic links or junctions: $($Item.FullName)"
-    }
-}
-New-Item -ItemType Directory -Path $DestinationRoot -Force | Out-Null
-foreach ($Item in $SourceItems) {
-    if ($Item.PSIsContainer) { continue }
-    $RelativePath = $Item.FullName.Substring($SourcePrefix.Length)
-    if ($RelativePath -in @('index.html', 'sw.js')) { continue }
-    $TargetPath = [IO.Path]::GetFullPath((Join-Path $DestinationRoot $RelativePath))
-    if (-not $TargetPath.StartsWith($DestinationPrefix, [StringComparison]::OrdinalIgnoreCase)) {
-        throw 'A chat asset resolved outside its output directory.'
-    }
-    Assert-OrdinaryPath -Path $TargetPath
-    $Existing = if (Test-Path -LiteralPath $TargetPath -PathType Leaf) { Get-Item -LiteralPath $TargetPath } else { $null }
-    if ($null -eq $Existing -or $Existing.Length -ne $Item.Length -or $Existing.LastWriteTimeUtc -ne $Item.LastWriteTimeUtc) {
-        New-Item -ItemType Directory -Path (Split-Path -Parent $TargetPath) -Force | Out-Null
-        Copy-Item -LiteralPath $Item.FullName -Destination $TargetPath -Force
-        [IO.File]::SetLastWriteTimeUtc($TargetPath, $Item.LastWriteTimeUtc)
-    }
-}
-
 $IndexPath = Join-Path $DestinationRoot 'index.html'
 Assert-OrdinaryPath -Path $IndexPath
 $GeneratedIndex = $IndexTemplate.Replace('__GPUMATES_DASHBOARD_URL__', [Net.WebUtility]::HtmlEncode($NormalizedDashboardUrl))
@@ -97,14 +129,14 @@ $Utf8NoBom = [Text.UTF8Encoding]::new($false)
 [IO.File]::WriteAllText($IndexPath, $GeneratedIndex, $Utf8NoBom)
 
 # The configured index needs its own cache revision when PC1's address changes.
-$ServiceWorkerSource = Join-Path $SourceRoot 'sw.js'
-if (Test-Path -LiteralPath $ServiceWorkerSource -PathType Leaf) {
-    $ServiceWorkerTemplate = [IO.File]::ReadAllText($ServiceWorkerSource)
+$IndexHash = (Get-FileHash -LiteralPath $IndexPath -Algorithm SHA256).Hash.ToLowerInvariant()
+foreach ($Worker in 'sw.js','service-worker.js') {
+    if (-not $Templates.ContainsKey($Worker)) { continue }
+    $ServiceWorkerTemplate = $Templates[$Worker]
     if (-not $ServiceWorkerTemplate.Contains('__GPUMATES_INDEX_REVISION__')) {
         throw 'The bundled chat service worker is missing its index revision placeholder. Rebuild the chat UI.'
     }
-    $IndexHash = (Get-FileHash -LiteralPath $IndexPath -Algorithm SHA256).Hash.ToLowerInvariant()
-    $ServiceWorkerPath = Join-Path $DestinationRoot 'sw.js'
+    $ServiceWorkerPath = Join-Path $DestinationRoot $Worker
     Assert-OrdinaryPath -Path $ServiceWorkerPath
     [IO.File]::WriteAllText($ServiceWorkerPath, $ServiceWorkerTemplate.Replace('__GPUMATES_INDEX_REVISION__', $IndexHash), $Utf8NoBom)
 }

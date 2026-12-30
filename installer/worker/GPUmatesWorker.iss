@@ -47,8 +47,12 @@ Source: "{#ProjectRoot}\runtime\ggml-rpc-server.exe"; DestDir: "{app}\runtime"; 
 Source: "{#ProjectRoot}\runtime\ggml*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "{#ProjectRoot}\runtime\cublas*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "{#ProjectRoot}\runtime\cudart*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
-Source: "{#ProjectRoot}\runtime\libomp*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\libomp.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\LICENSE-LLVM-OpenMP"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\gpumates-runtime.json"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\scripts\Test-RuntimeIntegrity.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\Start-Worker.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
+Source: "{#ProjectRoot}\scripts\GPUmates.Worker.psm1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\Configure-WorkerFirewall.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\GPUmates.Telemetry.psm1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\Start-TelemetryAgent.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
@@ -70,10 +74,10 @@ Source: "THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\GPUmates Worker\Start GPUmates Worker"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\Start-WorkerStack.ps1"""; WorkingDir: "{app}"; Comment: "Start the visible GPU RPC and telemetry windows"
-Name: "{autoprograms}\GPUmates Worker\GPUmates Worker Status"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\scripts\Show-WorkerStatus.ps1"""; WorkingDir: "{app}"
+Name: "{autoprograms}\GPUmates Worker\GPUmates Worker Status"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\Show-WorkerStatus.ps1"" -Interactive"; WorkingDir: "{app}"
 Name: "{autoprograms}\GPUmates Worker\Open GPU Dashboard"; Filename: "{code:GetDashboardUrl}"
 Name: "{autoprograms}\GPUmates Worker\GPUmates Worker Cache Settings"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\Set-WorkerCache.ps1"""; WorkingDir: "{app}"; Comment: "Enable, disable, inspect, or clear the persistent worker tensor cache"
-Name: "{autoprograms}\GPUmates Worker\Forget saved AgentKey"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\scripts\Clear-WorkerAgentKey.ps1"" -Confirm:$false"; WorkingDir: "{app}"
+Name: "{autoprograms}\GPUmates Worker\Forget saved AgentKey"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\scripts\Clear-WorkerAgentKey.ps1"""; WorkingDir: "{app}"
 Name: "{autoprograms}\GPUmates Worker\Readme and safety"; Filename: "{app}\README.txt"
 Name: "{autodesktop}\Start GPUmates Worker"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\Start-WorkerStack.ps1"""; WorkingDir: "{app}"; Tasks: desktopicon
 
@@ -236,7 +240,7 @@ begin
   begin
     if Text[I] = '.' then
     begin
-      if (Part = '') or (PartIndex > 3) then
+      if (Part = '') or (Length(Part) > 3) or ((Length(Part) > 1) and (Copy(Part, 1, 1) = '0')) or (PartIndex > 3) then
         Exit;
       Number := StrToIntDef(Part, -1);
       case PartIndex of

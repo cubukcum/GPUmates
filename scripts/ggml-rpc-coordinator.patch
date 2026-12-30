@@ -1,0 +1,51 @@
+--- a/ggml/src/ggml-rpc/transport.cpp
++++ b/ggml/src/ggml-rpc/transport.cpp
+@@ -1004,18 +1004,39 @@
+ static bool set_reuse_addr(sockfd_t sockfd) {
+     int flag = 1;
++#ifdef _WIN32
++    return setsockopt(sockfd, SOL_SOCKET, SO_EXCLUSIVEADDRUSE, (char *)&flag, sizeof(int)) == 0;
++#else
+     int ret = setsockopt(sockfd, SOL_SOCKET, SO_REUSEADDR, (char *)&flag, sizeof(int));
+     return ret == 0;
++#endif
+ }
+ 
+ socket_ptr socket_t::accept() {
+-    auto client_socket_fd = ::accept(pimpl->fd, NULL, NULL);
+-    if (!is_valid_fd(client_socket_fd)) {
+-        return nullptr;
+-    }
+-    if (!set_no_delay(client_socket_fd)) {
+-        LOG_ERROR("Failed to set TCP_NODELAY\n");
+-        return nullptr;
++    // GPUmates uses layer splitting through a single designated coordinator.
++    // Check the peer before reading application data, even if a broader
++    // Windows Firewall rule exists. Without configuration allow loopback only.
++    const char * coordinator = std::getenv("GPUMATES_RPC_COORDINATOR");
++    const auto allowed = inet_addr(coordinator ? coordinator : "127.0.0.1");
++    if (allowed == INADDR_NONE || allowed == INADDR_ANY) {
++        LOG_ERROR("Invalid GPUmates coordinator address\n");
++        return nullptr;
++    }
++    for (;;) {
++        sockaddr_in peer = {};
++        int size = sizeof(peer);
++        auto fd = ::accept(pimpl->fd, reinterpret_cast<sockaddr *>(&peer), &size);
++        if (!is_valid_fd(fd)) {
++            return nullptr;
++        }
++        auto connection = std::make_unique<impl>(fd, true);
++        if (peer.sin_family != AF_INET || peer.sin_addr.s_addr != allowed) {
++            continue;
++        }
++        if (!set_no_delay(fd)) {
++            LOG_ERROR("Failed to set TCP_NODELAY\n");
++            continue;
++        }
++        LOG_DBG("[%s] accepted client connection\n", __func__);
++        return socket_ptr(new socket_t(std::move(connection)));
+     }
+-    LOG_DBG("[%s] accepted client connection\n", __func__);
+-    return socket_ptr(new socket_t(std::make_unique<impl>(client_socket_fd, true)));
+ }

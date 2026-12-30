@@ -14,8 +14,8 @@ using System.Windows.Forms;
 [assembly: AssemblyDescription("Starts and opens the local GPUmates Control Center")]
 [assembly: AssemblyCompany("GPUmates")]
 [assembly: AssemblyProduct("GPUmates Coordinator")]
-[assembly: AssemblyVersion("0.3.0.0")]
-[assembly: AssemblyFileVersion("0.3.0.0")]
+[assembly: AssemblyVersion("0.4.1.0")]
+[assembly: AssemblyFileVersion("0.4.1.0")]
 
 namespace GPUmates.Coordinator.Launcher
 {
@@ -24,7 +24,8 @@ namespace GPUmates.Coordinator.Launcher
         private const string HealthUrl = "http://127.0.0.1:8091/health";
         private const string ControlCenterUrl = "http://127.0.0.1:8091/";
         private const int ControlCenterPort = 8091;
-        private const int StartupTimeoutMilliseconds = 15000;
+        // Auto-start can wait up to 12 s for the dashboard and 15 s for the router.
+        private const int StartupTimeoutMilliseconds = 40000;
         private const string StartupMutexName = @"Local\GPUmates.Coordinator.Launcher.Startup";
         private const string ControlCenterScriptRelativePath = @"scripts\Start-GPUmatesControlCenter.ps1";
         private const string ControlSessionRelativePath = @"GPUmates\Coordinator\control-session.dpapi";
@@ -71,7 +72,7 @@ namespace GPUmates.Coordinator.Launcher
                         {
                             throw new InvalidOperationException(
                                 "Another GPUmates launcher is starting the Control Center, but " +
-                                HealthUrl + " did not become ready within 15 seconds.");
+                                HealthUrl + " did not become ready within 40 seconds.");
                         }
 
                         OpenControlCenter(waitingSessionId);
@@ -117,7 +118,7 @@ namespace GPUmates.Coordinator.Launcher
                         string processDetails = GetProcessFailureDetails(controlCenterProcess);
                         throw new TimeoutException(
                             "The GPUmates Control Center did not become ready at " + HealthUrl +
-                            " within 15 seconds." + processDetails);
+                            " within 40 seconds." + processDetails);
                     }
 
                     OpenControlCenter(startedSessionId);

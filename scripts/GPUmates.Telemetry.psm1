@@ -611,7 +611,8 @@ function ConvertTo-GPUmatesJsonBytes {
     )
 
     $Json = $InputObject | ConvertTo-Json -Depth $Depth -Compress
-    return [Text.Encoding]::UTF8.GetBytes($Json)
+    # Keep the response as a single byte[] through the PowerShell pipeline.
+    return ,([Text.Encoding]::UTF8.GetBytes($Json))
 }
 
 function Assert-GPUmatesListenAddress {

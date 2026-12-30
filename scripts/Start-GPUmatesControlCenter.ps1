@@ -12,6 +12,7 @@ $ErrorActionPreference = 'Stop'
 $script:DataAclTightened = $false
 
 Add-Type -AssemblyName System.Security
+Add-Type -AssemblyName System.Net.Http
 Import-Module (Join-Path $PSScriptRoot 'GPUmates.Telemetry.psm1') -Force
 
 function Get-ObjectProperty {
@@ -36,7 +37,8 @@ function Test-PrivateIPv4Text {
 
     $Address = $null
     if (-not [Net.IPAddress]::TryParse($Text, [ref]$Address) -or
-        $Address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork) {
+        $Address.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
+        $Address.IPAddressToString -ne $Text) {
         return $false
     }
     $Bytes = $Address.GetAddressBytes()
@@ -78,16 +80,22 @@ function Write-JsonAtomic {
     $FullPath = [IO.Path]::GetFullPath($Path)
     $Directory = Split-Path -Parent $FullPath
     New-Item -ItemType Directory -Path $Directory -Force | Out-Null
-    if ($Backup -and (Test-Path -LiteralPath $FullPath -PathType Leaf)) {
-        $BackupPath = '{0}.backup-{1}' -f $FullPath, (Get-Date -Format 'yyyyMMdd-HHmmss')
-        Copy-Item -LiteralPath $FullPath -Destination $BackupPath -ErrorAction Stop
-    }
     $TemporaryPath = Join-Path $Directory ('.{0}-{1}.tmp' -f ([IO.Path]::GetFileName($FullPath)), [Guid]::NewGuid().ToString('N'))
     try {
         $Value | ConvertTo-Json -Depth 30 | Set-Content -LiteralPath $TemporaryPath -Encoding UTF8
         # Parse the temporary file before replacing a known-good configuration.
         Get-Content -LiteralPath $TemporaryPath -Raw | ConvertFrom-Json -ErrorAction Stop | Out-Null
-        Move-Item -LiteralPath $TemporaryPath -Destination $FullPath -Force
+        if ([IO.File]::Exists($FullPath)) {
+            # File.Replace has no gap in which the dashboard can read a missing file.
+            $BackupPath = [Management.Automation.Language.NullString]::Value
+            if ($Backup) {
+                $BackupPath = '{0}.backup-{1}-{2}' -f $FullPath, (Get-Date -Format 'yyyyMMdd-HHmmss-fff'), [Guid]::NewGuid().ToString('N').Substring(0, 8)
+            }
+            [IO.File]::Replace($TemporaryPath, $FullPath, $BackupPath, $true)
+        }
+        else {
+            [IO.File]::Move($TemporaryPath, $FullPath)
+        }
     }
     finally {
         if (Test-Path -LiteralPath $TemporaryPath) {
@@ -237,7 +245,7 @@ function Get-SavedSecrets {
     }
 
     try {
-        $Stored = Get-Content -LiteralPath $script:SecretsPath -Raw | ConvertFrom-Json -ErrorAction Stop
+        $Stored = Get-Content -LiteralPath $script:SecretsPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
         if ((Get-ObjectProperty -InputObject $Stored -Name 'schemaVersion') -ne 1) {
             throw 'Unsupported saved-secret version.'
         }
@@ -316,17 +324,18 @@ function Save-Secrets {
         savedAt         = [DateTimeOffset]::UtcNow.ToString('o')
     }
     Write-JsonAtomic -Path $script:SecretsPath -Value $Stored
+    Reset-DashboardPoll
     $Current.AgentKey = $null
     $Current.DashboardKey = $null
     $Current.LlamaApiKey = $null
 }
 
 function Read-NodeConfiguration {
-    return Get-Content -LiteralPath $script:NodeConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+    return Get-Content -LiteralPath $script:NodeConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
 }
 
 function Get-CoordinatorIPText {
-    $Configuration = Read-NodeConfiguration
+    param([object]$Configuration = (Read-NodeConfiguration))
     $LocalNode = @(
         $Configuration.nodes |
             Where-Object { [bool](Get-ObjectProperty -InputObject $_ -Name 'local' -DefaultValue $false) }
@@ -342,7 +351,7 @@ function Get-CoordinatorIPText {
 }
 
 function Get-RegisteredWorkerNodes {
-    $Configuration = Read-NodeConfiguration
+    param([object]$Configuration = (Read-NodeConfiguration))
     return @(
         $Configuration.nodes |
             Where-Object { [string]$_.role -eq 'worker' } |
@@ -357,10 +366,10 @@ function Get-RegisteredWorkerNodes {
 }
 
 function Get-ControlConfiguration {
-    $Workers = @(Get-RegisteredWorkerNodes)
+    param([object]$NodeConfiguration = (Read-NodeConfiguration))
+    $Workers = @(Get-RegisteredWorkerNodes -Configuration $NodeConfiguration)
     $WorkerIps = @($Workers | ForEach-Object ip)
-    $NodeConfiguration = Read-NodeConfiguration
-    $CoordinatorIP = Get-CoordinatorIPText
+    $CoordinatorIP = Get-CoordinatorIPText -Configuration $NodeConfiguration
     $DefaultDashboardClients = @(
         @($NodeConfiguration.dashboard.allowedClientIps) |
             ForEach-Object { [string]$_ } |
@@ -368,7 +377,7 @@ function Get-ControlConfiguration {
     )
     $Raw = $null
     if (Test-Path -LiteralPath $script:ControlConfigPath -PathType Leaf) {
-        $Raw = Get-Content -LiteralPath $script:ControlConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
+        $Raw = Get-Content -LiteralPath $script:ControlConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
         if ((Get-ObjectProperty -InputObject $Raw -Name 'schemaVersion') -ne 1) {
             throw 'Unsupported coordinator control configuration version.'
         }
@@ -446,6 +455,7 @@ $script:ManagedStatePath = Join-Path $script:DataRoot 'managed-processes.json'
 $script:ControlSessionPath = Join-Path $script:DataRoot 'control-session.dpapi'
 $script:StaticRoot = (Resolve-Path -LiteralPath (Join-Path $script:ProjectRoot 'coordinator\static') -ErrorAction Stop).Path
 $script:ManagedProcessIds = @{}
+$script:DashboardPoll = @{}
 $script:LastError = $null
 $script:KeepRunning = $true
 $script:ControlToken = New-CryptographicSecret
@@ -471,7 +481,7 @@ function Import-ManagedProcessState {
         return
     }
     try {
-        $State = Get-Content -LiteralPath $script:ManagedStatePath -Raw | ConvertFrom-Json -ErrorAction Stop
+        $State = Get-Content -LiteralPath $script:ManagedStatePath -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
         if ([int](Get-ObjectProperty -InputObject $State -Name 'schemaVersion' -DefaultValue 0) -ne 1) {
             throw 'Unsupported managed-process state version.'
         }
@@ -543,6 +553,16 @@ function Remove-ControlSessionFile {
 function Get-ListeningOwnerIds {
     param([Parameter(Mandatory)][int]$PortNumber)
 
+    # Avoid expensive CIM queries and their netstat fallback when a service
+    # is stopped. A listening socket still needs full process ownership checks.
+    try {
+        $Listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+        if ($Listeners.Count -eq 0 -or $PortNumber -notin $Listeners.Port) { return }
+    }
+    catch {
+        # Fall back to the existing owner lookup if socket enumeration fails.
+    }
+
     try {
         return @(
             Get-NetTCPConnection -State Listen -LocalPort $PortNumber -ErrorAction Stop |
@@ -589,6 +609,7 @@ function Get-ManagedServiceState {
     }
 
     $ExpectedIds = [Collections.Generic.List[int]]::new()
+    $TrackedDashboard = $false
     if ($Service -eq 'router') {
         $ExpectedPath = (Resolve-Path -LiteralPath (Join-Path $script:ProjectRoot 'runtime\llama-server.exe')).Path
         $TrackedRouter = if ($script:ManagedProcessIds.ContainsKey('router')) { $script:ManagedProcessIds['router'] } else { $null }
@@ -647,11 +668,16 @@ function Get-ManagedServiceState {
                     }
                 }
             }
+            if ($TrackedMatch) {
+                $ExpectedIds.Add($OwnerId)
+                $TrackedDashboard = $true
+                continue
+            }
             $CommandLine = Get-ProcessCommandLine -ProcessId $OwnerId
             $CommandLineMatch = -not [string]::IsNullOrWhiteSpace($CommandLine) -and
                 $CommandLine.IndexOf($ExpectedScript, [StringComparison]::OrdinalIgnoreCase) -ge 0 -and
                 $CommandLine.IndexOf($script:NodeConfigPath, [StringComparison]::OrdinalIgnoreCase) -ge 0
-            if ($TrackedMatch -or $CommandLineMatch) {
+            if ($CommandLineMatch) {
                 $ExpectedIds.Add($OwnerId)
             }
         }
@@ -662,41 +688,86 @@ function Get-ManagedServiceState {
         running  = $ExpectedIds.Count -gt 0 -and -not $Conflict
         conflict = $Conflict
         pids     = @($ExpectedIds)
+        trackedDashboard = $TrackedDashboard -and $ExpectedIds.Count -eq 1
         error    = if ($Conflict) { "TCP $PortNumber is occupied by a process that is not this GPUmates $Service service." } else { $null }
     }
 }
 
-function Test-TcpEndpoint {
+function Start-WorkerProbe {
     param(
         [Parameter(Mandatory)][string]$HostAddress,
-        [Parameter(Mandatory)][int]$PortNumber,
-        [ValidateRange(100, 5000)][int]$TimeoutMilliseconds = 450
+        [Parameter(Mandatory)][int]$PortNumber
     )
 
     $Client = [Net.Sockets.TcpClient]::new()
     try {
-        try {
-            $Task = $Client.ConnectAsync($HostAddress, $PortNumber)
-            return $Task.Wait($TimeoutMilliseconds) -and $Client.Connected
-        }
-        catch {
-            return $false
-        }
+        $Task = $Client.ConnectAsync([Net.IPAddress]$HostAddress, $PortNumber)
+        return [pscustomobject]@{ client = $Client; task = $Task }
     }
-    finally {
+    catch {
         $Client.Dispose()
+        return $null
     }
+}
+
+function Get-WorkerReachability {
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$Workers,
+        [switch]$RpcOnly,
+        [ValidateRange(100, 5000)][int]$TimeoutMilliseconds = 450
+    )
+
+    # One shared deadline per batch, even if every endpoint drops packets.
+    # Limit open sockets and keep the control loop single-threaded.
+    $Online = @{}
+    for ($Start = 0; $Start -lt $Workers.Count; $Start += 32) {
+        $Pending = @{}
+        try {
+            $End = [Math]::Min($Start + 32, $Workers.Count)
+            for ($Index = $Start; $Index -lt $End; $Index++) {
+                $Worker = $Workers[$Index]
+                $Ports = @(50052)
+                if (-not $RpcOnly) { $Ports += $Worker.port }
+                foreach ($WorkerPort in $Ports) {
+                    $Key = '{0}:{1}' -f $Worker.ip, $WorkerPort
+                    if ($Online.ContainsKey($Key)) { continue }
+                    $Online[$Key] = $false
+                    $Probe = Start-WorkerProbe -HostAddress $Worker.ip -PortNumber $WorkerPort
+                    if ($null -ne $Probe) { $Pending[$Key] = $Probe }
+                }
+            }
+            if ($Pending.Count -gt 0) {
+                $Tasks = [Threading.Tasks.Task[]]@($Pending.Values | ForEach-Object task)
+                try {
+                    [void][Threading.Tasks.Task]::WaitAll($Tasks, $TimeoutMilliseconds)
+                }
+                catch [AggregateException] {
+                    # A refused connection must not mask successful peers.
+                }
+                foreach ($Key in $Pending.Keys) {
+                    $Probe = $Pending[$Key]
+                    $Online[$Key] = $Probe.task.Status -eq 'RanToCompletion' -and $Probe.client.Connected
+                }
+            }
+        }
+        finally {
+            foreach ($Probe in $Pending.Values) { $Probe.client.Dispose() }
+        }
+    }
+    return $Online
 }
 
 function Wait-ManagedServiceState {
     param(
         [Parameter(Mandatory)][ValidateSet('router', 'dashboard')][string]$Service,
         [Parameter(Mandatory)][bool]$Running,
+        [object]$LaunchProcess,
         [ValidateRange(1, 30)][int]$TimeoutSeconds = 12
     )
 
     $Deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
     do {
+        if ($Running -and $LaunchProcess -and $LaunchProcess.HasExited) { return $false }
         $State = Get-ManagedServiceState -Service $Service
         if (-not $State.conflict -and $State.running -eq $Running) {
             return $true
@@ -789,6 +860,7 @@ function Stop-ManagedService {
     if ($State.conflict) {
         throw $State.error
     }
+    if ($Service -eq 'dashboard') { Reset-DashboardPoll }
     foreach ($ProcessId in @($State.pids)) {
         # Re-read the expected state immediately before stopping to reduce PID-reuse risk.
         $Current = Get-ManagedServiceState -Service $Service
@@ -833,22 +905,31 @@ function Start-RouterService {
         return
     }
 
-    $Configuration = Get-ControlConfiguration
+    $NodeConfiguration = Read-NodeConfiguration
+    $Configuration = Get-ControlConfiguration -NodeConfiguration $NodeConfiguration
+    $Models = @(Get-PresetModels)
+    if ($Models.Count -eq 0) {
+        throw 'Add a GGUF model to the model library before starting the router.'
+    }
+    if ($true -notin $Models.exists) {
+        throw 'No registered GGUF file is available. Restore a missing file or add a model before starting the router.'
+    }
     if ($WorkerSelectionSupplied) {
-        $RequestedWorkers = Get-UniquePrivateIPv4List -Value @($WorkerIps) -FieldName 'workerIps'
-        $RegisteredIps = @(Get-RegisteredWorkerNodes | ForEach-Object ip)
+        $RequestedWorkers = @(Get-UniquePrivateIPv4List -Value @($WorkerIps) -FieldName 'workerIps')
+        $RegisteredIps = @(Get-RegisteredWorkerNodes -Configuration $NodeConfiguration | ForEach-Object ip)
         foreach ($Address in $RequestedWorkers) {
             if ($Address -notin $RegisteredIps) {
                 throw "Worker $Address is not registered. Add it before starting the router."
             }
         }
         $Configuration.selectedWorkerIps = @($RequestedWorkers)
-        Save-ControlConfiguration -Configuration $Configuration
     }
 
+    $SelectedWorkers = @($Configuration.selectedWorkerIps | ForEach-Object { [pscustomobject]@{ ip = $_ } })
+    $Online = Get-WorkerReachability -Workers $SelectedWorkers -RpcOnly -TimeoutMilliseconds 700
     $OfflineWorkers = @(
         $Configuration.selectedWorkerIps |
-            Where-Object { -not (Test-TcpEndpoint -HostAddress $_ -PortNumber 50052 -TimeoutMilliseconds 700) }
+            Where-Object { -not $Online["$_`:50052"] }
     )
     if ($OfflineWorkers.Count -gt 0) {
         throw "RPC is offline on: $($OfflineWorkers -join ', '). Start those workers or deselect them."
@@ -885,13 +966,16 @@ function Start-RouterService {
     $Secrets.AgentKey = $null
     $Secrets.DashboardKey = $null
     $Secrets.LlamaApiKey = $null
-    if (-not (Wait-ManagedServiceState -Service router -Running $true -TimeoutSeconds 15)) {
+    if (-not (Wait-ManagedServiceState -Service router -Running $true -LaunchProcess $Launch.process -TimeoutSeconds 15)) {
         if (-not $Launch.process.HasExited) {
             Stop-Process -Id $Launch.process.Id -Force -ErrorAction SilentlyContinue
         }
         try { $Launch.process.WaitForExit(2000) | Out-Null } catch {}
         $Details = Get-LogFailureText -Launch $Launch
         throw "The model router did not start. $Details"
+    }
+    if ($WorkerSelectionSupplied) {
+        Save-ControlConfiguration -Configuration $Configuration
     }
 }
 
@@ -930,7 +1014,7 @@ function Start-DashboardService {
     $Secrets.AgentKey = $null
     $Secrets.DashboardKey = $null
     $Secrets.LlamaApiKey = $null
-    if (-not (Wait-ManagedServiceState -Service dashboard -Running $true -TimeoutSeconds 12)) {
+    if (-not (Wait-ManagedServiceState -Service dashboard -Running $true -LaunchProcess $Launch.process -TimeoutSeconds 12)) {
         if (-not $Launch.process.HasExited) {
             Stop-Process -Id $Launch.process.Id -Force -ErrorAction SilentlyContinue
         }
@@ -940,21 +1024,18 @@ function Start-DashboardService {
     }
 }
 
-function Get-RouterBaseUrl {
-    $Configuration = Get-ControlConfiguration
-    $HostAddress = if ($Configuration.sharing.lanChatEnabled) { $Configuration.coordinatorIP } else { '127.0.0.1' }
-    return "http://$HostAddress`:8080"
-}
-
 function Invoke-RouterRequest {
     param(
         [Parameter(Mandatory)][ValidateSet('GET', 'POST')][string]$Method,
         [Parameter(Mandatory)][ValidateSet('/models', '/models/load', '/models/unload')][string]$Path,
         [AllowNull()][object]$Body,
-        [ValidateRange(1, 15)][int]$TimeoutSeconds = 5
+        [ValidateRange(1, 15)][int]$TimeoutSeconds = 5,
+        [object]$Configuration = (Get-ControlConfiguration)
     )
 
-    $Uri = [uri]((Get-RouterBaseUrl) + $Path)
+    $HostAddress = if ($Configuration.sharing.lanChatEnabled) { $Configuration.coordinatorIP } else { '127.0.0.1' }
+    Assert-GPUmatesListenAddress -ListenIP $HostAddress
+    $Uri = [uri]"http://$HostAddress`:8080$Path"
     $Request = [Net.HttpWebRequest]::Create($Uri)
     $Request.Method = $Method
     $Request.Timeout = $TimeoutSeconds * 1000
@@ -964,10 +1045,10 @@ function Invoke-RouterRequest {
     $Request.Proxy = $null
     $Request.UserAgent = 'GPUmates-Control/1.0'
 
-    $Secrets = Get-SavedSecrets
+    $Secrets = $null
     try {
-        $Configuration = Get-ControlConfiguration
         if ($Configuration.sharing.lanChatEnabled) {
+            $Secrets = Get-SavedSecrets
             if ([string]::IsNullOrWhiteSpace([string]$Secrets.LlamaApiKey)) {
                 throw 'The llama API key is not configured.'
             }
@@ -1008,9 +1089,7 @@ function Invoke-RouterRequest {
         }
     }
     finally {
-        $Secrets.AgentKey = $null
-        $Secrets.DashboardKey = $null
-        $Secrets.LlamaApiKey = $null
+        if ($null -ne $Secrets) { $Secrets.Clear() }
     }
 }
 
@@ -1079,10 +1158,18 @@ function Get-PresetModels {
             continue
         }
         $ModelPath = [string]$Section.modelPath
-        $Exists = Test-Path -LiteralPath $ModelPath -PathType Leaf
+        $Exists = $false
         $SizeBytes = $null
-        if ($Exists) {
-            $SizeBytes = [int64](Get-Item -LiteralPath $ModelPath).Length
+        try {
+            $File = [IO.FileInfo]::new($ModelPath)
+            if ($File.Exists) {
+                $SizeBytes = $File.Length
+                $Exists = $true
+            }
+        }
+        catch {
+            # An invalid legacy path or disconnected drive should not hide
+            # working presets or prevent access to device management.
         }
         $Models.Add([pscustomobject][ordered]@{
                 id        = [string]$Section.id
@@ -1405,11 +1492,14 @@ function Remove-ModelPreset {
 
 function Get-RouterModelStatus {
     # Fresh installations and removal of the last model leave a valid empty library.
-    param([Parameter(Mandatory)][AllowEmptyCollection()][object[]]$PresetModels)
+    param(
+        [Parameter(Mandatory)][AllowEmptyCollection()][object[]]$PresetModels,
+        [object]$RouterState = (Get-ManagedServiceState -Service router),
+        [object]$Configuration = (Get-ControlConfiguration)
+    )
 
     $ActiveModel = $null
-    $RouterState = Get-ManagedServiceState -Service router
-    if (-not $RouterState.running) {
+    if (-not $RouterState.running -or $PresetModels.Count -eq 0) {
         return [pscustomobject]@{
             activeModel = $null
             models      = @($PresetModels)
@@ -1417,12 +1507,15 @@ function Get-RouterModelStatus {
     }
 
     try {
-        $Response = Invoke-RouterRequest -Method GET -Path '/models' -Body $null -TimeoutSeconds 3
+        $Response = Invoke-RouterRequest -Method GET -Path '/models' -Body $null -TimeoutSeconds 3 -Configuration $Configuration
         $RawModels = Get-ObjectProperty -InputObject $Response -Name 'data' -DefaultValue $Response
+        $ModelsById = @{}
+        foreach ($Model in $RawModels) {
+            $Id = [string](Get-ObjectProperty -InputObject $Model -Name 'id' -DefaultValue (Get-ObjectProperty -InputObject $Model -Name 'name'))
+            if (-not $ModelsById.ContainsKey($Id)) { $ModelsById[$Id] = $Model }
+        }
         foreach ($Preset in $PresetModels) {
-            $Match = @($RawModels | Where-Object {
-                    [string](Get-ObjectProperty -InputObject $_ -Name 'id' -DefaultValue (Get-ObjectProperty -InputObject $_ -Name 'name')) -eq $Preset.id
-                }) | Select-Object -First 1
+            $Match = $ModelsById[$Preset.id]
             if ($null -ne $Match) {
                 $RawStatus = Get-ObjectProperty -InputObject $Match -Name 'status' -DefaultValue 'unknown'
                 if ($null -ne $RawStatus -and $null -ne $RawStatus.PSObject.Properties['value']) {
@@ -1460,7 +1553,7 @@ function Set-ModelLoadedState {
     if ($null -eq $Known) {
         throw 'The requested model is not one of the configured presets.'
     }
-    if (-not $Known.exists) {
+    if ($Action -eq 'load' -and -not $Known.exists) {
         throw "The configured GGUF file does not exist: $($Known.path)"
     }
     $RouterState = Get-ManagedServiceState -Service router
@@ -1472,81 +1565,121 @@ function Set-ModelLoadedState {
 }
 
 function Get-WorkerStatus {
-    $Configuration = Get-ControlConfiguration
-    return @(
-        Get-RegisteredWorkerNodes |
-            ForEach-Object {
-                [pscustomobject][ordered]@{
-                    name            = $_.name
-                    ip              = $_.ip
-                    rpcOnline       = Test-TcpEndpoint -HostAddress $_.ip -PortNumber 50052
-                    telemetryOnline = Test-TcpEndpoint -HostAddress $_.ip -PortNumber $_.port
-                    selected        = $_.ip -in @($Configuration.selectedWorkerIps)
-                }
-            }
-    )
-}
-
-function Add-WorkerNode {
     param(
-        [Parameter(Mandatory)][string]$Name,
-        [Parameter(Mandatory)][string]$IPAddress
+        [object]$NodeConfiguration = (Read-NodeConfiguration),
+        [object]$Configuration = (Get-ControlConfiguration -NodeConfiguration $NodeConfiguration),
+        [hashtable]$Readings = @{}
     )
 
-    $Name = $Name.Trim()
-    if ([string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 64 -or $Name -notmatch '^[\p{L}\p{N} ._-]+$') {
-        throw 'Worker name may contain only letters, numbers, spaces, dots, underscores, and hyphens.'
+    $Workers = @(Get-RegisteredWorkerNodes -Configuration $NodeConfiguration)
+    $Online = Get-WorkerReachability -Workers $Workers
+    foreach ($Worker in $Workers) {
+        $Sample = $Readings[$Worker.ip]
+        [pscustomobject][ordered]@{
+            name            = $Worker.name
+            ip              = $Worker.ip
+            rpcOnline       = $Online["$($Worker.ip):50052"]
+            telemetryOnline = $Online["$($Worker.ip):$($Worker.port)"]
+            telemetryPort   = $Worker.port
+            selected        = $Worker.ip -in $Configuration.selectedWorkerIps
+            gpu             = if ($Sample) { ,$Sample.gpu } else { $null }
+            telemetryError  = if ($Sample) { $Sample.error } else { $null }
+        }
     }
-    if (-not (Test-PrivateIPv4Text -Text $IPAddress)) {
-        throw 'Worker IP must be one exact private IPv4 address.'
-    }
-    $CanonicalIP = ([Net.IPAddress]$IPAddress).IPAddressToString
-    $RegistrationScript = Join-Path $script:ProjectRoot 'scripts\Register-WorkerOnCoordinator.ps1'
-    & $RegistrationScript -WorkerIP ([Net.IPAddress]$CanonicalIP) -NodeName $Name -NodeConfig $script:NodeConfigPath | Out-Null
-
-    $Configuration = Get-ControlConfiguration
-    $Configuration.selectedWorkerIps = @($Configuration.selectedWorkerIps + $CanonicalIP | Select-Object -Unique)
-    $Configuration.sharing.chatClientIps = @($Configuration.sharing.chatClientIps + $CanonicalIP | Select-Object -Unique)
-    $Configuration.sharing.dashboardClientIps = @($Configuration.sharing.dashboardClientIps + $CanonicalIP | Select-Object -Unique)
-    Save-ControlConfiguration -Configuration $Configuration
 }
 
-function Remove-WorkerNode {
-    param([Parameter(Mandatory)][string]$IPAddress)
-
-    if (-not (Test-PrivateIPv4Text -Text $IPAddress)) {
-        throw 'Worker IP must be one exact private IPv4 address.'
-    }
-    $CanonicalIP = ([Net.IPAddress]$IPAddress).IPAddressToString
-    $NodeConfiguration = Read-NodeConfiguration
-    $BeforeCount = @($NodeConfiguration.nodes).Count
-    $NodeConfiguration.nodes = @($NodeConfiguration.nodes | Where-Object {
-            [bool](Get-ObjectProperty -InputObject $_ -Name 'local' -DefaultValue $false) -or [string]$_.host -ne $CanonicalIP
-        })
-    if (@($NodeConfiguration.nodes).Count -eq $BeforeCount) {
-        throw "Worker $CanonicalIP is not registered."
-    }
-    $NodeConfiguration.dashboard.allowedClientIps = @(
-        $NodeConfiguration.dashboard.allowedClientIps |
-            Where-Object { [string]$_ -ne $CanonicalIP }
+function Set-WorkerNode {
+    param(
+        [Parameter(Mandatory)][ValidateSet('add', 'update', 'remove')][string]$Action,
+        [Parameter(Mandatory)][string]$IPAddress,
+        [string]$Name,
+        [string]$OriginalIP
     )
-    Write-JsonAtomic -Path $script:NodeConfigPath -Value $NodeConfiguration -Backup
 
-    $Configuration = Get-ControlConfiguration
-    $Configuration.selectedWorkerIps = @($Configuration.selectedWorkerIps | Where-Object { $_ -ne $CanonicalIP })
-    $Configuration.sharing.chatClientIps = @($Configuration.sharing.chatClientIps | Where-Object { $_ -ne $CanonicalIP })
-    $Configuration.sharing.dashboardClientIps = @($Configuration.sharing.dashboardClientIps | Where-Object { $_ -ne $CanonicalIP })
+    if ($Action -eq 'remove') { $OriginalIP = $IPAddress }
+    if (-not (Test-PrivateIPv4Text -Text $IPAddress) -or
+        ($Action -ne 'add' -and (-not $OriginalIP -or -not (Test-PrivateIPv4Text -Text $OriginalIP)))) {
+        throw 'Enter one exact private IPv4 address for the worker.'
+    }
+
+    $Nodes = Read-NodeConfiguration
+    $Configuration = Get-ControlConfiguration -NodeConfiguration $Nodes
+    $PreviousSelection = $Configuration.selectedWorkerIps
+    $Target = $null
+    if ($Action -ne 'add') {
+        $Found = @($Nodes.nodes | Where-Object {
+                $_.role -eq 'worker' -and $_.host -eq $OriginalIP -and
+                -not (Get-ObjectProperty -InputObject $_ -Name 'local' -DefaultValue $false)
+            })
+        if ($Found.Count -ne 1) { throw "Expected one worker at $OriginalIP. Refresh the list and try again." }
+        $Target = $Found[0]
+    }
+    if ($Action -ne 'remove') {
+        $Name = $Name.Trim()
+        if ([string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 64 -or $Name -notmatch '^[\p{L}\p{N} ._-]+$') {
+            throw 'Worker names must use 1-64 letters, numbers, spaces, dots, underscores or hyphens.'
+        }
+        if ($IPAddress -eq $Configuration.coordinatorIP) { throw 'The coordinator cannot be its own worker.' }
+        foreach ($Node in $Nodes.nodes) {
+            if ($Node -eq $Target) { continue }
+            if ($Node.host -eq $IPAddress) { throw "$IPAddress is already registered. Edit the existing worker instead." }
+            if ($Node.name -eq $Name) { throw "Another device already uses the name '$Name'." }
+        }
+    }
+
+    # Registration grants no chat or dashboard access. Client addresses may
+    # belong to independent devices, so only Sharing edits the allowlists.
+    switch ($Action) {
+        'add' {
+            $Nodes.nodes = @($Nodes.nodes) + [pscustomobject][ordered]@{
+                name = $Name; host = $IPAddress; port = 9835; role = 'worker'
+            }
+            $Configuration.selectedWorkerIps = @($PreviousSelection) + $IPAddress
+            $Message = "$Name added and selected for the next router start."
+        }
+        'update' {
+            $Target.name = $Name
+            $Target.host = $IPAddress
+            if ($null -ne $Target.PSObject.Properties['displayIp'] -and $Target.displayIp -eq $OriginalIP) {
+                $Target.displayIp = $IPAddress
+            }
+            $Configuration.selectedWorkerIps = @(foreach ($Address in $PreviousSelection) {
+                if ($Address -eq $OriginalIP) { $IPAddress } else { $Address }
+            })
+            $Message = "$Name updated on the coordinator."
+        }
+        'remove' {
+            $Nodes.nodes = @($Nodes.nodes | Where-Object { $_ -ne $Target })
+            $Configuration.selectedWorkerIps = @($PreviousSelection | Where-Object { $_ -ne $OriginalIP })
+            $Message = "$($Target.name) removed from the coordinator."
+        }
+    }
+
     Save-ControlConfiguration -Configuration $Configuration
+    try {
+        Write-JsonAtomic -Path $script:NodeConfigPath -Value $Nodes -Backup
+    }
+    catch {
+        $Configuration.selectedWorkerIps = $PreviousSelection
+        Save-ControlConfiguration -Configuration $Configuration
+        throw
+    }
+
+    if (($Action -eq 'remove' -or ($Action -eq 'update' -and $IPAddress -ne $OriginalIP)) -and
+        ($OriginalIP -in $Configuration.sharing.chatClientIps -or $OriginalIP -in $Configuration.sharing.dashboardClientIps)) {
+        $Message += " $OriginalIP remains in Sharing. Remove it there and apply changes to revoke access."
+    }
+    return $Message
 }
 
 function Set-DashboardLlamaConfiguration {
     param(
         [Parameter(Mandatory)][bool]$LanChatEnabled,
-        [Parameter(Mandatory)][string[]]$DashboardClientIps
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$DashboardClientIps
     )
 
     $NodeConfiguration = Read-NodeConfiguration
-    $CoordinatorIP = Get-CoordinatorIPText
+    $CoordinatorIP = Get-CoordinatorIPText -Configuration $NodeConfiguration
     $NodeConfiguration.dashboard.allowedClientIps = @(
         @($CoordinatorIP) + @($DashboardClientIps) | Select-Object -Unique
     )
@@ -1577,8 +1710,8 @@ function Set-DashboardLlamaConfiguration {
 function Invoke-ElevatedSharingHelper {
     param(
         [Parameter(Mandatory)][bool]$LanChatEnabled,
-        [Parameter(Mandatory)][string[]]$ChatClientIps,
-        [Parameter(Mandatory)][string[]]$DashboardClientIps
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$ChatClientIps,
+        [Parameter(Mandatory)][AllowEmptyCollection()][string[]]$DashboardClientIps
     )
 
     $Request = [pscustomobject][ordered]@{
@@ -1626,34 +1759,29 @@ function Apply-SharingConfiguration {
         [AllowNull()][object[]]$DashboardClientIps
     )
 
-    $ChatClients = Get-UniquePrivateIPv4List -Value $ChatClientIps -FieldName 'chatClientIps'
-    $DashboardClients = Get-UniquePrivateIPv4List -Value $DashboardClientIps -FieldName 'dashboardClientIps'
-    $RouterWasRunning = (Get-ManagedServiceState -Service router).running
-    $DashboardWasRunning = (Get-ManagedServiceState -Service dashboard).running
+    $ChatClients = @(Get-UniquePrivateIPv4List -Value $ChatClientIps -FieldName 'chatClientIps')
+    $DashboardClients = @(Get-UniquePrivateIPv4List -Value $DashboardClientIps -FieldName 'dashboardClientIps')
+    $Configuration = Get-ControlConfiguration
+    # The dashboard reloads its configuration on the next request. Updating
+    # firewall clients alone does not need to evict an active model.
+    $RestartRouter = ($Configuration.sharing.lanChatEnabled -ne $Enabled) -and (Get-ManagedServiceState -Service router).running
 
     $Message = Invoke-ElevatedSharingHelper `
         -LanChatEnabled $Enabled `
         -ChatClientIps $ChatClients `
         -DashboardClientIps $DashboardClients
 
-    if ($RouterWasRunning) {
+    if ($RestartRouter) {
         Stop-ManagedService -Service router
     }
-    if ($DashboardWasRunning) {
-        Stop-ManagedService -Service dashboard
-    }
 
-    $Configuration = Get-ControlConfiguration
     $Configuration.sharing.lanChatEnabled = $Enabled
     $Configuration.sharing.chatClientIps = @($ChatClients)
     $Configuration.sharing.dashboardClientIps = @($DashboardClients)
     Save-ControlConfiguration -Configuration $Configuration
     Set-DashboardLlamaConfiguration -LanChatEnabled $Enabled -DashboardClientIps $DashboardClients
 
-    if ($DashboardWasRunning) {
-        Start-DashboardService
-    }
-    if ($RouterWasRunning) {
+    if ($RestartRouter) {
         Start-RouterService -WorkerIps $null
     }
     return $Message
@@ -1665,7 +1793,7 @@ function Save-ControlSettings {
     $Configuration = Get-ControlConfiguration
     $SettingsBody = Get-ObjectProperty -InputObject $Body -Name 'settings' -DefaultValue $Body
     $SelectedValue = Get-ObjectProperty -InputObject $SettingsBody -Name 'selectedWorkerIps' -DefaultValue (Get-ObjectProperty -InputObject $Body -Name 'selectedWorkerIps' -DefaultValue $Configuration.selectedWorkerIps)
-    $Selected = Get-UniquePrivateIPv4List -Value @($SelectedValue) -FieldName 'selectedWorkerIps'
+    $Selected = @(Get-UniquePrivateIPv4List -Value @($SelectedValue) -FieldName 'selectedWorkerIps')
     $Registered = @(Get-RegisteredWorkerNodes | ForEach-Object ip)
     foreach ($Address in $Selected) {
         if ($Address -notin $Registered) {
@@ -1700,7 +1828,7 @@ function Save-ControlSettings {
 }
 
 function Get-CoordinatorDisplayName {
-    $NodeConfiguration = Read-NodeConfiguration
+    param([object]$NodeConfiguration = (Read-NodeConfiguration))
     $LocalNode = @($NodeConfiguration.nodes | Where-Object {
             [bool](Get-ObjectProperty -InputObject $_ -Name 'local' -DefaultValue $false)
         }) | Select-Object -First 1
@@ -1710,12 +1838,117 @@ function Get-CoordinatorDisplayName {
     return $env:COMPUTERNAME
 }
 
+function Get-ActiveWorkerIps {
+    try {
+        $Runtime = [IO.File]::ReadAllText($script:RouterRuntimeConfigPath) | ConvertFrom-Json -ErrorAction Stop
+        if ($Runtime.schemaVersion -eq 1 -and $Runtime.workerIps -is [array]) {
+            return ,@(Get-UniquePrivateIPv4List -Value $Runtime.workerIps)
+        }
+    }
+    catch {
+        # Missing runtime data means unknown, not a coordinator-only router.
+    }
+    return $null
+}
+
+function ConvertTo-DeviceReadings {
+    param([Parameter(Mandatory)][object]$Cluster)
+
+    $Result = @{}
+    $Age = [DateTimeOffset]::UtcNow - [DateTimeOffset]$Cluster.timestamp
+    if ($Cluster.schemaVersion -ne 1 -or $Age.TotalSeconds -gt 15 -or $Age.TotalSeconds -lt -2) {
+        return $Result
+    }
+    foreach ($Sample in $Cluster.nodes) {
+        $Reading = [pscustomobject]@{ gpu = $null; error = $null }
+        if ($Sample.online) {
+            $Reading.gpu = @(foreach ($Gpu in $Sample.gpu) {
+                [pscustomobject]@{
+                    name = [string]$Gpu.name
+                    memoryUsedMiB = Get-ObjectProperty -InputObject $Gpu -Name 'memoryUsedMiB'
+                    memoryTotalMiB = Get-ObjectProperty -InputObject $Gpu -Name 'memoryTotalMiB'
+                }
+            })
+        }
+        else {
+            $Reading.error = [string](Get-ObjectProperty -InputObject $Sample -Name 'error' -DefaultValue 'telemetry_unavailable')
+        }
+        $Result[[string]$Sample.node.ip] = $Reading
+    }
+    return $Result
+}
+
+function Reset-DashboardPoll {
+    if ($script:DashboardPoll.ContainsKey('client')) { $script:DashboardPoll.client.Dispose() }
+    $script:DashboardPoll.Clear()
+}
+
+function Test-DashboardListener {
+    param([Parameter(Mandatory)][Net.IPEndPoint]$Endpoint)
+    return $Endpoint -in [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+}
+
+function Get-DashboardReadings {
+    param(
+        [Parameter(Mandatory)][string]$IPAddress,
+        [Parameter(Mandatory)][object]$DashboardState,
+        [Parameter(Mandatory)][string]$DashboardKey,
+        [ValidateRange(1024, 65535)][int]$PortNumber = 8090
+    )
+
+    # Consume the preceding sample without waiting. Only send the dashboard
+    # credential to our tracked service bound to the coordinator's local IP.
+    $Poll = $script:DashboardPoll
+    try {
+        if (-not $DashboardState.running -or -not $DashboardState.trackedDashboard) {
+            Reset-DashboardPoll
+            return @{}
+        }
+        $Identity = "$IPAddress-$PortNumber-$($script:ManagedProcessIds.dashboard.startTimeUtcTicks)"
+        if ($Poll['identity'] -ne $Identity) {
+            Reset-DashboardPoll
+            $Handler = [Net.Http.HttpClientHandler]::new()
+            $Handler.UseProxy = $false
+            $Handler.AllowAutoRedirect = $false
+            $Handler.UseCookies = $false
+            $Poll.client = [Net.Http.HttpClient]::new($Handler)
+            $Poll.client.Timeout = [TimeSpan]::FromSeconds(6)
+            $Poll.client.MaxResponseContentBufferSize = 2MB
+            $Poll.client.DefaultRequestHeaders.Add('X-GPUmates-Key', $DashboardKey)
+            $Poll.identity = $Identity
+            $Poll.started = [DateTimeOffset]::MinValue
+        }
+        if ($Poll['pending'] -and $Poll.pending.IsCompleted) {
+            $Poll.sample = $Poll.pending.GetAwaiter().GetResult() | ConvertFrom-Json -ErrorAction Stop
+            $Poll.pending = $null
+        }
+        if (-not $Poll['pending'] -and ([DateTimeOffset]::UtcNow - $Poll.started).TotalSeconds -ge 2) {
+            Assert-GPUmatesListenAddress -ListenIP $IPAddress
+            $Endpoint = [Net.IPEndPoint]::new([Net.IPAddress]$IPAddress, $PortNumber)
+            if (-not (Test-DashboardListener -Endpoint $Endpoint)) {
+                Reset-DashboardPoll
+                return @{}
+            }
+            $Poll.started = [DateTimeOffset]::UtcNow
+            $Poll.pending = $Poll.client.GetStringAsync("http://$IPAddress`:$PortNumber/api/v1/cluster")
+        }
+        if ($Poll['sample']) { return ConvertTo-DeviceReadings -Cluster $Poll.sample }
+    }
+    catch {
+        # Dashboard telemetry is optional. Control and TCP checks stay available.
+        Reset-DashboardPoll
+    }
+    return @{}
+}
+
 function Get-ControlStatus {
-    $Configuration = Get-ControlConfiguration
+    $NodeConfiguration = Read-NodeConfiguration
+    $Configuration = Get-ControlConfiguration -NodeConfiguration $NodeConfiguration
     $RouterState = Get-ManagedServiceState -Service router
     $DashboardState = Get-ManagedServiceState -Service dashboard
     $PresetModels = @(Get-PresetModels)
-    $ModelStatus = Get-RouterModelStatus -PresetModels $PresetModels
+    $ModelStatus = Get-RouterModelStatus -PresetModels $PresetModels -RouterState $RouterState -Configuration $Configuration
+    $Readings = @{}
     $SecretsConfigured = @{
         AgentKey = $false
         DashboardKey = $false
@@ -1723,6 +1956,9 @@ function Get-ControlStatus {
     }
     try {
         $Secrets = Get-SavedSecrets
+        if ($DashboardState.running -and $Secrets.DashboardKey) {
+            $Readings = Get-DashboardReadings -IPAddress $Configuration.coordinatorIP -DashboardState $DashboardState -DashboardKey $Secrets.DashboardKey
+        }
         foreach ($Name in @('AgentKey', 'DashboardKey', 'LlamaApiKey')) {
             $SecretsConfigured[$Name] = -not [string]::IsNullOrWhiteSpace([string]$Secrets[$Name])
             $Secrets[$Name] = $null
@@ -1732,12 +1968,15 @@ function Get-ControlStatus {
         $script:LastError = $_.Exception.Message
     }
 
+    $LocalReading = $Readings[$Configuration.coordinatorIP]
     $ChatHost = if ($Configuration.sharing.lanChatEnabled) { $Configuration.coordinatorIP } else { '127.0.0.1' }
     return [pscustomobject][ordered]@{
         schemaVersion = 1
         coordinator   = [pscustomobject][ordered]@{
-            name = Get-CoordinatorDisplayName
+            name = Get-CoordinatorDisplayName -NodeConfiguration $NodeConfiguration
             ip   = $Configuration.coordinatorIP
+            gpu  = if ($LocalReading) { ,$LocalReading.gpu } else { $null }
+            telemetryError = if ($LocalReading) { $LocalReading.error } else { $null }
         }
         services      = [pscustomobject][ordered]@{
             router    = [pscustomobject][ordered]@{
@@ -1745,6 +1984,7 @@ function Get-ControlStatus {
                 state       = if ($RouterState.running) { 'running' } elseif ($RouterState.conflict) { 'conflict' } else { 'stopped' }
                 mode        = if ($Configuration.sharing.lanChatEnabled) { 'lan' } else { 'local' }
                 activeModel = $ModelStatus.activeModel
+                workerIps   = if ($RouterState.running) { Get-ActiveWorkerIps } else { $null }
                 url         = if ($RouterState.running) { "http://$ChatHost`:8080" } else { $null }
                 error       = $RouterState.error
             }
@@ -1761,7 +2001,7 @@ function Get-ControlStatus {
             llamaApiKeySaved  = [bool]$SecretsConfigured.LlamaApiKey
             complete           = [bool]($SecretsConfigured.AgentKey -and $SecretsConfigured.DashboardKey -and $SecretsConfigured.LlamaApiKey)
         }
-        workers       = @(Get-WorkerStatus)
+        workers       = @(Get-WorkerStatus -NodeConfiguration $NodeConfiguration -Configuration $Configuration -Readings $Readings)
         models        = @($ModelStatus.models)
         sharing       = [pscustomobject][ordered]@{
             enabled            = [bool]$Configuration.sharing.lanChatEnabled
@@ -2170,14 +2410,18 @@ try {
                             $Message = 'Node dashboard stopped.'
                         }
                         '/api/v1/workers/add' {
-                            Add-WorkerNode `
+                            $Message = Set-WorkerNode -Action add `
                                 -Name ([string](Get-ObjectProperty -InputObject $Body -Name 'name' -DefaultValue '')) `
                                 -IPAddress ([string](Get-ObjectProperty -InputObject $Body -Name 'ip' -DefaultValue ''))
-                            $Message = 'Worker registered on PC1. Start it on the worker PC, then apply sharing if needed.'
+                        }
+                        '/api/v1/workers/update' {
+                            $Message = Set-WorkerNode -Action update `
+                                -OriginalIP ([string](Get-ObjectProperty -InputObject $Body -Name 'originalIp' -DefaultValue '')) `
+                                -Name ([string](Get-ObjectProperty -InputObject $Body -Name 'name' -DefaultValue '')) `
+                                -IPAddress ([string](Get-ObjectProperty -InputObject $Body -Name 'ip' -DefaultValue ''))
                         }
                         '/api/v1/workers/remove' {
-                            Remove-WorkerNode -IPAddress ([string](Get-ObjectProperty -InputObject $Body -Name 'ip' -DefaultValue ''))
-                            $Message = 'Worker removed from PC1 configuration. Apply sharing once to revoke any existing firewall access for that IP.'
+                            $Message = Set-WorkerNode -Action remove -IPAddress ([string](Get-ObjectProperty -InputObject $Body -Name 'ip' -DefaultValue ''))
                         }
                         '/api/v1/sharing/apply' {
                             $Enabled = [bool](Get-ObjectProperty -InputObject $Body -Name 'enabled' -DefaultValue $false)
@@ -2225,7 +2469,7 @@ try {
                     continue
                 }
                 if ([IO.Path]::GetFileName($StaticFile) -ieq 'index.html') {
-                    $IndexText = Get-Content -LiteralPath $StaticFile -Raw
+                    $IndexText = Get-Content -LiteralPath $StaticFile -Raw -Encoding UTF8
                     if ($IndexText.IndexOf('__GPUMATES_CONTROL_TOKEN__', [StringComparison]::Ordinal) -ge 0 -or
                         $IndexText.IndexOf('gpumates-control-token', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
                         throw 'The control-center index contains a legacy unauthenticated token placeholder.'
@@ -2269,6 +2513,7 @@ try {
 }
 finally {
     $Listener.Stop()
+    Reset-DashboardPoll
     Remove-ControlSessionFile
     if ($MutexCreated) {
         try { $ControlMutex.ReleaseMutex() } catch {}

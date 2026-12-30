@@ -18,7 +18,7 @@ stored in the worker JSON, registry, installer log, or shortcut arguments.
 Keep both worker windows open while contributing this GPU. Ctrl+C stops the
 corresponding process. The complete model file remains on the coordinator, and
 the cache choice made during Setup controls whether assigned model tensors
-remain under %LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc for faster later loads. Unloading a
+remain under %LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc for faster later loads. Unloading a
 model frees VRAM but intentionally keeps an enabled disk cache.
 Disabling caching also keeps existing files; use Cache Settings > Clear cache
 to delete them explicitly.

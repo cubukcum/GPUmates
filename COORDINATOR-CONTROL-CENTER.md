@@ -8,8 +8,8 @@ GGUF models and coordinates inference.
 
 | Computer role | What to install | What it does |
 | --- | --- | --- |
-| PC1 coordinator | `GPUmates-Setup-0.3.0.exe` -> **Main PC / Coordinator** | Uses PC1's GPU, manages workers, models, chat sharing, and the node dashboard |
-| PC2 and additional GPU workers | `GPUmates-Setup-0.3.0.exe` -> **GPU Worker** | Contributes a GPU over RPC and publishes read-only telemetry |
+| PC1 coordinator | `GPUmates-Setup-0.4.1.exe` -> **Main PC / Coordinator** | Uses PC1's GPU, manages workers, models, chat sharing, and the node dashboard |
+| PC2 and additional GPU workers | `GPUmates-Setup-0.4.1.exe` -> **GPU Worker** | Contributes a GPU over RPC and publishes read-only telemetry |
 | Browser-only client | Nothing | Opens PC1's shared chat or node-dashboard URL after its exact IP is allowed |
 
 A worker PC may also be a browser client. Its IP must still be included in the
@@ -30,7 +30,7 @@ GGUF model files.
 1. Keep the installer beside its `.sha256` file and verify that file after any
    transfer. This preview is not Authenticode-signed, so SmartScreen may show
    **Unknown publisher**.
-2. Run `GPUmates-Setup-0.3.0.exe` on PC1, approve the setup UAC prompt, and
+2. Run `GPUmates-Setup-0.4.1.exe` on PC1, approve the setup UAC prompt, and
    choose **Main PC / Coordinator**. Setup writes the application under
    `C:\Program Files`.
 3. Leave **Open GPUmates Coordinator now** selected, or later use **Start menu →
@@ -53,10 +53,10 @@ rule must change.
 
 The services cannot be started until all three keys are saved.
 
-1. In **First-run security**, select **Generate secure keys**.
-2. Select **Copy all once** and put the values in a password manager before
+1. In **Settings**, select **Generate keys**.
+2. Select **Copy all** and put the values in a password manager before
    leaving the form. The generated clear values are shown only at this point.
-3. Select **Save existing keys** to protect them on PC1.
+3. Select **Save keys** to protect them on PC1.
 
 | Key | Who receives it |
 | --- | --- |
@@ -80,12 +80,16 @@ telemetry window on first use. Keep both visible worker windows open:
 - the RPC window contributes GPU compute on TCP 50052;
 - the telemetry window supplies monitoring on TCP 9835.
 
-On PC1, use **GPU nodes -> Add an installed GPU PC** to enter the worker's name
-and fixed private IPv4 address. Registration changes PC1 only; it does not
-install, reconfigure, or start the other PC. Adding a worker selects it for the
-next router start and adds its IP to the draft sharing lists. Use **Apply
-sharing & firewall** separately if that PC should also open chat or the node
-dashboard.
+On PC1, select **Devices → Add worker**. Enter the worker's name and fixed
+private IPv4 address. Alternatively, on the worker open **GPUmates Worker
+Status**, enter **C** and transfer the copied line to the name field on PC1.
+Registration selects the worker for the next router start. Configure client
+permissions separately under **Sharing**.
+
+Choose **Manage** or **Troubleshoot** to rename a worker, change its address
+or remove it. This changes the main PC's list only. After an IP change,
+update the worker installation and review the old address under **Sharing**.
+The client lists are independent of the worker list.
 
 ## Daily operation without PowerShell
 
@@ -94,22 +98,22 @@ After every reboot or sign-in:
 1. On every worker you want to use, open **Start GPUmates Worker** and leave its
    RPC and telemetry windows running.
 2. On PC1, open **GPUmates Coordinator** from the Start menu or desktop.
-3. In **GPU nodes**, check the two independent status columns. Select the
-   workers to use and choose **Save selection**. An empty selection runs on
-   PC1's GPU only.
+3. In **Devices**, choose **Select available** to include all workers that
+   answer on RPC, tick workers individually, or choose **Main PC only**.
+   Use **Save selection** to store the choice for later. Starting the router
+   with a new selection also saves it after a successful start.
 4. Choose **Start all**, or start the model router and node dashboard
    individually.
-5. In **Model library**, choose **Load on cluster** for the required model.
-6. Use the **Chat** and **Node dashboard** links at the top of the Control
-   Center.
+5. In **Models**, choose **Load** for the required model.
+6. In **Devices → Services**, choose **Open chat** or **Open dashboard**.
 
-If desired, **Coordinator settings** can auto-start the router and/or dashboard
+If desired, **Settings** can auto-start the router and/or dashboard
 after the Control Center itself opens. This does not launch GPUmates at Windows
 sign-in; after a reboot you still open the PC1 shortcut once.
 
 When finished, unload the model if you only want to free model memory. Use
-**Stop all** to stop the router and dashboard. Then use **Shut down Control
-Center** if the local administration listener should also stop. Closing only
+**Stop all** to stop the router and dashboard. Then use **Settings → Shut
+down Control Center** if the local administration listener should also stop. Closing only
 the browser tab does not stop any of these processes; reopening the shortcut
 connects to the existing local controller.
 
@@ -123,8 +127,8 @@ The chat page includes a compact GPU status bar above the existing llama.cpp
 chat interface. Start the **Node dashboard** as well as the model router to
 make telemetry available, then unlock the bar with your **Dashboard key**.
 This key is separate from the Llama API key used for shared chat. A browser
-client must also be in the exact-IP **Node dashboard client IPs** list; chat
-access alone does not grant monitoring access.
+client must also have **Dashboard** checked in **Sharing**. Chat access
+alone does not grant monitoring access.
 
 The bar reads the same telemetry as the node dashboard. Its dashboard link
 opens the full monitoring view. If monitoring is stopped or access is missing,
@@ -144,25 +148,28 @@ dashboard address normally read from `config\telemetry-nodes.json`.
 
 ## RPC and telemetry status are separate
 
-- **RPC compute — TCP 50052:** this is the path used for model tensors and GPU
-  work. Every selected worker must show RPC online before the router can start.
-- **Telemetry — TCP 9835:** this is the read-only monitoring path used by the
-  node dashboard. Telemetry online does not prove that RPC compute is ready,
-  and RPC may work while telemetry is unavailable.
-- **Use selection:** this controls the next router start. Changing it does not
-  reshape a router that is already running; stop and start the router to change
-  the active compute pool.
+- **Compute (RPC)** shows whether the worker answers on TCP 50052. Every
+  selected worker must answer before the router can start. The worker shares
+  CUDA0. Selection operates per worker PC.
+- **Monitoring** checks the telemetry port, normally TCP 9835. **Port open**
+  means the port answered. **Live** means the dashboard returned GPU data.
+  Start the dashboard to see GPU names and free memory. A worker can run
+  inference while monitoring is down.
+- **Restart router** appears when the selection differs from the active
+  configuration. A restart interrupts inference and unloads the model.
 
-If a selected worker's RPC service is offline, deselect it or start its RPC
-window. A telemetry-only failure does not prevent inference, but that worker's
-dashboard data will be unavailable.
+If a selected worker is offline, open **Troubleshoot**. On the worker, open
+**GPUmates Worker Status** and compare the displayed IPs. Enter **S** to
+start missing services, then **R** to refresh. For an AgentKey mismatch,
+close the telemetry window, use **Forget saved AgentKey** on the worker,
+and enter the correct key when starting telemetry again.
 
 ## Load, unload, and add models
 
 Start the model router before loading a model. The router starts without a
 model, and only one configured model can occupy the cluster at a time. For a
-predictable switch, select **Unload model**, wait for it to become available,
-then select **Load on cluster** on the other model. Unloading a model keeps the
+predictable switch, select **Unload**, wait for it to become available,
+then select **Load** on the other model. Unloading a model keeps the
 router and chat service running; stopping the router ends both.
 
 The installer does not include GGUF model files. To add one without PowerShell
@@ -172,18 +179,18 @@ or manual file editing:
    removable drive or a network path that may disappear.
 2. Stop the **Model router**. The model list is locked while the router is
    running.
-3. In **Model library**, choose **Add GGUF model** and select the file in the
+3. In **Models**, choose **Add GGUF model** and select the file in the
    native Windows picker.
-4. Confirm or edit the friendly model name, then choose **Confirm add**.
-5. Start the router and choose **Load on cluster** on the new model card.
+4. Confirm or edit the friendly model name, then choose **Add model**.
+5. Start the router and choose **Load** on the new model card.
 
 Use **Remove** while the router is stopped to remove a card from the library.
 This never deletes the GGUF itself. Worker PCs do not need a copy of the GGUF;
 PC1 distributes the required tensor work over RPC.
 
-On a trusted worker, leave **Keep model tensor cache on this PC** enabled during
+On a trusted worker, leave **Enable persistent worker tensor cache** enabled during
 Worker setup. The first load still transfers that worker's tensor share, while
-later loads can reuse its SSD cache after **Unload model** frees VRAM. This is a
+later loads can reuse its SSD cache after **Unload** frees VRAM. This is a
 worker-owned setting: change or clear it from **GPUmates Worker Cache Settings**
 on that PC, then restart its RPC worker. The PC1 Control Center does not remotely
 rewrite worker storage settings.
@@ -203,24 +210,20 @@ library. Manual INI editing is only a troubleshooting option. A model marked
 Use a trusted private LAN and reserve the addresses of PC1 and every approved
 client. On PC1:
 
-1. In **Sharing**, enable **Share the chat / model UI on LAN** when chat/model
-   UI access should leave PC1.
-2. Enter the **complete** list of exact private IPv4 addresses allowed to use
-   chat on TCP 8080. Use one address per line or comma-separated values.
-3. Enter the complete exact-IP list allowed to view the node dashboard on TCP
-   8090. A client does not need to be a GPU worker.
+1. In **Sharing**, choose **Enable LAN chat** if other PCs need chat.
+2. Registered workers appear automatically. For a browser-only PC, enter
+   the exact private IPv4 address and choose **Add client**.
+3. Check **Chat** or **Dashboard** for each authorized client. Review the
+   complete list, including any old IPs that should lose access.
 4. Choose **Apply sharing & firewall** and approve the Windows Administrator
    prompt. Canceling UAC leaves the new sharing request unapplied.
 
-Applying sharing replaces the named firewall rules with the submitted lists;
-it does not append to an older firewall list. Submit every approved client each
-time. If the router or dashboard is running, the Control Center briefly stops
-and restarts the affected service so its binding and configuration match the
-new rules; a loaded model must then be loaded again.
+Applying sharing replaces the named firewall rules. Editing viewers leaves
+running services active. Changing the LAN chat switch restarts a running
+router with its saved selection, so load the model again afterward.
 
-To return everything to PC1-only access, turn LAN sharing off, clear both
-client lists, and apply the firewall change. The dashboard list is independent
-of the chat switch, so clearing it is required to remove dashboard sharing.
+To return everything to PC1-only access, clear the chat permissions before
+turning off LAN chat. Clear the independent dashboard permissions and apply.
 
 ### Addresses and credentials
 

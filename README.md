@@ -1,7 +1,13 @@
-# GPUmates: two-PC llama.cpp RPC trial
+# GPUmates for Windows
 
-This workspace contains a pinned, reproducible Windows 11 setup for running one
-GGUF model across two RTX 5070 Ti GPUs on the same LAN.
+Run a GGUF model on a Windows 11 main PC with optional NVIDIA GPU workers
+on the same trusted LAN. [Update existing PCs](UNIFIED-INSTALLER.md#update-an-existing-unified-installation-to-041)
+with the same offline installer for both roles.
+
+In **Devices**, choose **Select available** to include workers whose RPC
+ports answer, or **Main PC only** to run locally. **Troubleshoot** shows how
+to restore a connection. On a worker, **GPUmates Worker Status** can start
+missing services and copy the PC name and address for registration.
 
 For PC3 or additional workers, follow [ADD-ANOTHER-WORKER.md](ADD-ANOTHER-WORKER.md).
 
@@ -10,10 +16,10 @@ For the shared read-only GPU monitoring dashboard, follow
 Copy-pasteable single-line commands are in
 [DASHBOARD-ONE-LINE-COMMANDS.md](DASHBOARD-ONE-LINE-COMMANDS.md).
 
-## Pinned runtime
+## Pinned runtime and original two-PC test setup
 
-- llama.cpp build: `b10488` (`9d77fa172`)
-- CUDA runtime: 13.3
+- llama.cpp build: `b13810` (`2bbde6cd1`)
+- CUDA runtime: 13.5
 - Coordinator: this PC, `DESKTOP-272LQKU`
 - Coordinator IPv4: `172.25.50.14/24` (currently assigned by DHCP)
 - Coordinator Ethernet: Realtek PCIe GbE, negotiated at 1.0 Gbps
@@ -34,7 +40,7 @@ and `checksums.sha256`.
 The recommended operator path for every Windows GPU PC is one offline setup:
 
 ```text
-dist\installer\GPUmates-Setup-0.3.0.exe
+dist\installer\GPUmates-Setup-0.4.1.exe
 ```
 
 On PC1 choose **Main PC / Coordinator**. On PC2 and every additional GPU
@@ -55,7 +61,7 @@ from an unauthenticated HTTP response.
 Daily operation needs no PowerShell: start the visible worker windows on each
 selected worker, open the Coordinator shortcut on PC1, check RPC and telemetry
 separately, select the compute workers, choose **Start all**, and load one model
-from **Model library**. That library can also add or remove PC1-local GGUF
+from **Models**. That library can also add or remove PC1-local GGUF
 presets through a native file picker while the router is stopped. LAN chat and
 dashboard access are granted only to exact client IPs through **Sharing**, which
 opens a UAC prompt for the narrow firewall change.
@@ -63,7 +69,7 @@ opens a UAC prompt for the narrow firewall change.
 GPUmates does not install these components as Windows services or launch them
 at Windows sign-in. After a reboot, worker owners start their worker windows
 and the PC1 owner opens the Coordinator shortcut again. The Control Center can
-optionally start its router and dashboard as soon as it is opened. See
+optionally start its router and dashboard as soon as it is opened.
 [UNIFIED-INSTALLER.md](UNIFIED-INSTALLER.md) covers role selection, migration,
 silent setup, and security. See
 [COORDINATOR-CONTROL-CENTER.md](COORDINATOR-CONTROL-CENTER.md) for first-run
@@ -74,29 +80,18 @@ reference.
 
 ## First trial
 
-### 1. Copy the runtime to PC2
+### 1. Update the GPU PCs together
 
-The simplest method is to copy `scripts/`, `downloads/`, and
-`checksums.sha256` to a new `GPUmates` directory on PC2, then run the pinned
-installer:
+Use GPUmates-Setup-0.4.1.exe on every GPU PC. The worker and main PC must
+use the same protocol. The old cache remains separate. Follow the
+[upgrade and build instructions](UNIFIED-INSTALLER.md). For a manual source
+build use the entire checkout with its pinned chat files and the native
+build tools listed there. Keep the generated runtime manifest beside the
+binaries. A stock RPC library will fail the launch checks.
 
-```text
-scripts/
-downloads/
-checksums.sha256
-```
-
-```powershell
-Set-ExecutionPolicy -Scope Process Bypass
-.\scripts\Install-LlamaCpp.ps1
-```
-
-The installer deliberately copies only `llama-server.exe`, `llama-bench.exe`,
-`ggml-rpc-server.exe`, and the DLLs they require. The official release contains
-additional utilities that this cluster does not need.
-
-The process-scoped execution-policy change disappears when that PowerShell
-window closes.
+See the [security review](scripts/security/README.md) for the upstream
+fixes, remaining uncertainties and network restrictions. Build scripts
+check the dependencies and release files before packaging.
 
 ### 2. Verify PC2's wired IPv4 address
 
@@ -135,11 +130,11 @@ Remove the rule later with:
 In a normal, non-administrator PowerShell window on PC2:
 
 ```powershell
-.\scripts\Start-Worker.ps1 -WorkerIP 172.25.50.49 -EnableCache
+.\scripts\Start-Worker.ps1 -CoordinatorIP 172.25.50.14 -WorkerIP 172.25.50.49 -EnableCache
 ```
 
 `-EnableCache` keeps the remote model tensors assigned to this worker under
-`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc`. The first load still crosses the LAN, but later
+`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc`. The first load still crosses the LAN, but later
 loads of the same tensors can come from the worker's SSD instead. Omit the
 switch when the worker owner does not agree to persistent model data or disk
 use.
@@ -178,7 +173,7 @@ With PC2's worker running:
 Open <http://127.0.0.1:8080>, choose a model, load it, and start a chat. The
 current preset contains `muse-glimmer-30b-q4-k-xl` and
 `gemma4-12b-q4-k-m`. Unified-installer users normally add another PC1-local
-GGUF with **Control Center -> Model library -> Add GGUF model**; the manual INI
+GGUF with **Control Center -> Models -> Add GGUF model**; the manual INI
 remains available for troubleshooting.
 
 ## Shared GPU dashboard
@@ -252,7 +247,7 @@ main benefit of pooled capacity. After the connection is stable, use a roughly
 ## Safety and stability notes
 
 - Never port-forward TCP 50052. llama.cpp RPC is experimental and unauthenticated.
-- Keep both PCs on exactly build 10488 for this trial.
+- Keep both PCs on exactly build 13810 for this trial.
 - Stop or unload active Ollama models before starting the coordinator.
 - Use wired Ethernet. The current 1 GbE connection is adequate for validation;
   2.5 GbE is the most useful next upgrade if prompt processing is network-bound.

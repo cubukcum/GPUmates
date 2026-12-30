@@ -1,4 +1,3 @@
-1462a050eb4c684921ba51dcc4cc488a036674c3e73e9945ee705b854808d03e  cudart-llama-bin-win-cuda-13.3-x64.zip
-f4ea53c2e7f3d295cb9fd092515d50af4969266b4cdae01f03a1cbaa8b4d9af0  llama-b10488-bin-win-cuda-13.3-x64.zip
-6c938f6d79aac96cb90fda673aade20cff9b1b6c1e97de04f4d5d60bca107082  llama-b10488-bin-win-cpu-x64.zip
-
+c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba  cudart-llama-bin-win-cuda-13.5-x64.zip
+2a3cc52466584f68a44306c59bdb2bafd0f6af91611ba20de95c5ce8e1aa39d8  llama-b13810-bin-win-cuda-13.5-x64.zip
+67155d7dd33fa9fa7869b7205a89fb3935d10a3497d2a996890dbd1a9eb7a773  llama-b13810-source.tar.gz

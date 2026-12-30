@@ -5,6 +5,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 $ProjectRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
+& (Join-Path $ProjectRoot 'scripts\Test-ReleaseSecurity.ps1')
 $InstallerSource = Join-Path $PSScriptRoot 'GPUmatesWorker.iss'
 $CompilerCandidates = @(
     (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),

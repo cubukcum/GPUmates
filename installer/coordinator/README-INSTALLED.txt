@@ -6,15 +6,18 @@ local-only control service and opens http://127.0.0.1:8091 in your browser.
 Use the shortcut each time: it unlocks the page with an encrypted, per-user,
 per-session token that is never returned by an unauthenticated web request.
 
-The Control Center lets PC1:
+Open Devices to see the main PC and its workers. Select available chooses
+workers that answer on RPC, even when their monitoring service is down.
+Main PC only clears all remote selections. Start the dashboard for GPU
+names and memory. Use Manage or Troubleshoot to edit a name or address.
+On the worker itself, open GPUmates Worker Status and enter S to start
+missing services. The coordinator does not start remote programs.
 
-* start and stop the model router and node dashboard;
-* choose, load, and unload configured GGUF models;
-* see RPC compute and telemetry status separately for every worker;
-* register or remove worker PCs;
-* choose which workers participate in the next model-router start;
-* apply exact-IP LAN sharing rules through a Windows Administrator prompt;
-* generate and save the AgentKey, DashboardKey, and llama API key.
+Add a local GGUF file in Models with the router stopped. Start all on Devices
+and choose Load in Models. Save selection stores the workers for the next
+start. Restart router changes an active selection and unloads the model.
+Only allow trusted viewer IPs under Sharing. Adding or removing a worker
+does not change the viewer lists.
 
 PC1 needs Windows 11 x64, a current NVIDIA driver, a usable NVIDIA GPU, and
 the Microsoft Visual C++ v14 x64 runtime. GGUF model files are not bundled.
@@ -23,7 +26,7 @@ The administration page is bound only to 127.0.0.1:8091. It is never exposed
 to other PCs. Other users receive only the model UI on TCP 8080 and/or the
 read-only node dashboard on TCP 8090 when PC1 explicitly allows their fixed IP.
 
-The first-run key screen generates three different keys. Save them in a
+On first run, generate three keys under Settings. Save them in a
 password manager before leaving the screen. Give the AgentKey only to worker
 telemetry users, the DashboardKey to dashboard viewers, and the llama API key
 to approved model users.

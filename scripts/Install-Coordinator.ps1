@@ -62,58 +62,10 @@ $NodeJson = $NodeConfiguration | ConvertTo-Json -Depth 12
     $Utf8NoBom
 )
 
-if (Test-Path -LiteralPath $ModelPresetPath -PathType Leaf) {
-    $Lines = @(Get-Content -LiteralPath $ModelPresetPath)
-    $Preamble = [Collections.Generic.List[string]]::new()
-    $Sections = [Collections.Generic.List[object]]::new()
-    $Current = $null
-    foreach ($Line in $Lines) {
-        if ($Line -match '^\s*\[([^]]+)\]\s*$') {
-            if ($null -ne $Current) { $Sections.Add($Current) }
-            $Current = [Collections.Generic.List[string]]::new()
-            $Current.Add($Line)
-        }
-        elseif ($null -eq $Current) {
-            $Preamble.Add($Line)
-        }
-        else {
-            $Current.Add($Line)
-        }
-    }
-    if ($null -ne $Current) { $Sections.Add($Current) }
-
-    $KeptSections = [Collections.Generic.List[object]]::new()
-    foreach ($Section in $Sections) {
-        $ModelPath = $null
-        foreach ($Line in $Section) {
-            if ($Line -match '^\s*model\s*=\s*(.+?)\s*$') {
-                $ModelPath = $Matches[1].Trim().Trim('"').Trim("'")
-                break
-            }
-        }
-        if (-not [string]::IsNullOrWhiteSpace($ModelPath) -and (Test-Path -LiteralPath $ModelPath -PathType Leaf)) {
-            $KeptSections.Add($Section)
-        }
-    }
-
-    $OutputLines = [Collections.Generic.List[string]]::new()
-    foreach ($Line in $Preamble) { $OutputLines.Add($Line) }
-    if (-not ($OutputLines | Where-Object { $_ -match '^\s*version\s*=' })) {
-        $OutputLines.Insert(0, 'version = 1')
-    }
-    foreach ($Section in $KeptSections) {
-        if ($OutputLines.Count -gt 0 -and $OutputLines[$OutputLines.Count - 1] -ne '') { $OutputLines.Add('') }
-        foreach ($Line in $Section) { $OutputLines.Add($Line) }
-    }
-    if ($KeptSections.Count -eq 0) {
-        $OutputLines.Add('')
-        $OutputLines.Add('# Add [friendly-name] sections with absolute GGUF paths from the Control Center guide.')
-    }
-    [IO.File]::WriteAllText(
-        $ModelPresetPath,
-        (($OutputLines -join [Environment]::NewLine) + [Environment]::NewLine),
-        $Utf8NoBom
-    )
+# Ship a clean library. An upgrade must keep existing presets even if a drive
+# holding their GGUF files is disconnected during installation.
+if (-not (Test-Path -LiteralPath $ModelPresetPath -PathType Leaf)) {
+    [IO.File]::WriteAllText($ModelPresetPath, 'version = 1' + [Environment]::NewLine, $Utf8NoBom)
 }
 
 Write-Host "GPUmates Coordinator seed configuration prepared for $($NodeName.Trim()) at $CoordinatorAddress."

@@ -36,7 +36,7 @@ function Test-IsAccessDeniedError {
 function Get-WorkerConfiguration {
     param([Parameter(Mandatory)][string]$Path)
 
-    $Configuration = Get-Content -LiteralPath $Path -Raw | ConvertFrom-Json -ErrorAction Stop
+    $Configuration = Get-Content -LiteralPath $Path -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop
     if ($Configuration.schemaVersion -ne 1) {
         throw 'Unsupported GPUmates worker configuration version.'
     }
@@ -74,7 +74,7 @@ function Start-AtomicConfigurationWrite {
             $Json + [Environment]::NewLine,
             [Text.UTF8Encoding]::new($false)
         )
-        Get-Content -LiteralPath $TemporaryPath -Raw | ConvertFrom-Json -ErrorAction Stop | Out-Null
+        Get-Content -LiteralPath $TemporaryPath -Encoding UTF8 -Raw | ConvertFrom-Json -ErrorAction Stop | Out-Null
 
         if ($DestinationExisted) {
             [IO.File]::Replace($TemporaryPath, $Path, $BackupPath, $true)
@@ -267,11 +267,14 @@ function Assert-SafeCacheRoot {
     if (-not $script:CacheRoot.StartsWith($LocalAppDataPrefix, [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Refusing to clear a cache outside the current user LocalAppData directory.'
     }
-    if (Test-Path -LiteralPath $script:CacheRoot) {
-        $RootAttributes = [IO.File]::GetAttributes($script:CacheRoot)
-        if (($RootAttributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
-            throw 'Refusing to clear the RPC cache because its directory is a reparse point.'
+    # A junction at any point below LocalAppData can redirect the cache.
+    $Directory = $script:CacheRoot
+    while ($Directory.StartsWith($LocalAppDataPrefix, [StringComparison]::OrdinalIgnoreCase)) {
+        if ((Test-Path -LiteralPath $Directory) -and
+            ([IO.File]::GetAttributes($Directory) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+            throw 'Refusing to access the RPC cache through a reparse point.'
         }
+        $Directory = Split-Path -Parent $Directory
     }
 }
 
@@ -545,6 +548,8 @@ function Show-WorkerSettingsWindow {
 
     $SaveButton = [Windows.Forms.Button]::new()
     $SaveButton.Text = 'Save setting'
+    $SaveButton.Enabled = $false
+    $CacheCheckBox.Add_CheckedChanged({ $SaveButton.Enabled = $CacheCheckBox.Checked -ne $CurrentState })
     $SaveButton.Location = [Drawing.Point]::new(368, 282)
     $SaveButton.Size = [Drawing.Size]::new(108, 32)
     $Form.Controls.Add($SaveButton)
@@ -633,7 +638,7 @@ if ([string]::IsNullOrWhiteSpace($env:LOCALAPPDATA)) {
     throw 'LOCALAPPDATA is unavailable; the llama.cpp RPC cache location cannot be resolved.'
 }
 $script:LocalAppDataRoot = [IO.Path]::GetFullPath($env:LOCALAPPDATA)
-$script:CacheRoot = [IO.Path]::GetFullPath((Join-Path $script:LocalAppDataRoot 'GPUmates\Worker\TensorCache\b10488\rpc'))
+$script:CacheRoot = [IO.Path]::GetFullPath((Join-Path $script:LocalAppDataRoot 'GPUmates\Worker\TensorCache\b13810\rpc'))
 Assert-SafeCacheRoot
 
 try {

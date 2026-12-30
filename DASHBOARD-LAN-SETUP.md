@@ -135,19 +135,25 @@ environment keys and start the dashboard:
 ```
 
 PC1 and an allowed friend PC both open `http://172.25.50.14:8090` and enter the
-dashboard key when prompted.
+dashboard key when prompted. Search by PC, IP or GPU and use **Needs attention**
+to see missing readings. The monitor picks up changes to the node configuration
+and viewer list on the next request. Firewall changes still need to be applied.
 
 GPU monitoring works independently of model metrics. To show llama.cpp prompt
 and generation throughput too, restart the model router later with the updated
 `Start-ModelRouter.ps1`; it now enables metrics for each loaded child model.
 
-The dashboard deliberately shows `Chat: PC1 only` while llama.cpp is bound to
-loopback. If you later expose the chat UI safely on `172.25.50.14:8080` with an
-API key and the existing coordinator firewall, add this optional field inside
-the `llama` object in `config/telemetry-nodes.json`:
+The **Open chat** button appears when the router is online and a public URL
+is configured. If you expose the chat UI on `172.25.50.14:8080` with an API
+key and the existing coordinator firewall, set both URLs inside
+the `llama` object in `config/telemetry-nodes.json`.
 
 ```json
-"publicUrl": "http://172.25.50.14:8080"
+{
+  "enabled": true,
+  "baseUrl": "http://172.25.50.14:8080",
+  "publicUrl": "http://172.25.50.14:8080"
+}
 ```
 
 ## Verify the restrictions

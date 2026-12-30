@@ -1,5 +1,7 @@
-The static chat frontend is distributed from llama.cpp b10488, commit 9d77fa172.
-Source: https://github.com/ggml-org/llama.cpp/tree/9d77fa172/tools/ui
+The static chat frontend is built from llama.cpp b13810, commit 2bbde6cd1.
+Source: https://github.com/ggml-org/llama.cpp/tree/2bbde6cd123cb9e344cb7fe4f58746c7f28a204d/ui
+GPUmates changes the build dependencies, adds GPU telemetry and customizes
+service-worker cache versioning. See chat/package-lock.json for package versions.
 
 MIT License
 

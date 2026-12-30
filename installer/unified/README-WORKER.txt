@@ -9,15 +9,16 @@ compute on TCP 50052; the telemetry window reports read-only status on TCP
 The first telemetry start asks for the AgentKey generated on PC1. Windows DPAPI
 protects it for the signed-in user. The complete GGUF model remains on PC1.
 When caching is enabled, the worker keeps its assigned tensor data
-under %LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc so repeated model loads avoid another full
+under %LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc so repeated model loads avoid another full
 network transfer.
 Disabling caching keeps existing files. Use GPUmates Worker Cache Settings >
 Clear cache to delete them explicitly.
 
-Tell the PC1 owner this worker's name and fixed IP. The owner adds it through
-GPUmates Coordinator > GPU nodes > Add worker; no PowerShell registration is
-needed. Browser-only users do not install GPUmates, while GPU-contributing PCs
-use this Worker role.
+Open GPUmates Worker Status to check the PC's current address and ports.
+Enter S to start missing services, then R to refresh. Enter C to copy just the
+worker name and IP. On the main PC, paste that line into the worker name
+field under GPUmates Coordinator > Devices > Add worker. The main PC owner
+can grant chat or monitoring access separately under Sharing.
 
 Start Menu shortcuts:
 
@@ -27,4 +28,6 @@ Start Menu shortcuts:
 * Open GPU Dashboard
 * Forget saved AgentKey
 
-Never port-forward TCP 50052, 9835, 8080, or 8090.
+Use version 0.4.1 on every GPU PC. The b10488 cache is left untouched.
+The RPC worker accepts only the main PC's IP. If it changes, rerun Setup on
+this worker. Use a trusted private LAN and never port-forward GPUmates ports.

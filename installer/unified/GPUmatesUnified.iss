@@ -1,4 +1,4 @@
-#define AppVersion "0.3.2"
+#define AppVersion "0.4.1"
 #define ProjectRoot "..\.."
 
 [Setup]
@@ -12,7 +12,7 @@ VersionInfoCompany=GPUmates
 VersionInfoDescription=GPUmates unified Coordinator and GPU Worker setup
 VersionInfoProductName=GPUmates Setup
 VersionInfoProductVersion={#AppVersion}
-VersionInfoVersion=0.3.2.0
+VersionInfoVersion={#AppVersion}.0
 DefaultDirName={code:GetDefaultDirName}
 UsePreviousAppDir=no
 DefaultGroupName=GPUmates
@@ -42,12 +42,31 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "{commonappdata}\GPUmates\Worker"; Check: IsWorker
 Name: "{commonappdata}\GPUmates\Worker\Logs"; Check: IsWorker
 
+[InstallDelete]
+; Only files from obsolete GPUmates payloads. Leave user configuration and caches alone.
+Type: files; Name: "{app}\runtime\libomp140.x86_64.dll"
+Type: files; Name: "{app}\coordinator\static\assets\index-B7w-H8dT.js"; Check: IsCoordinator
+Type: files; Name: "{app}\coordinator\static\assets\index-cn5254A9.js"; Check: IsCoordinator
+Type: files; Name: "{app}\dashboard\static\assets\index-C0_FGvwE.js"; Check: IsCoordinator
+Type: files; Name: "{app}\dashboard\static\assets\index-BrjFHLDU.js"; Check: IsCoordinator
+Type: files; Name: "{app}\chat\static\_app\immutable\bundle.CYcNW00F.js"; Check: IsCoordinator
+Type: files; Name: "{app}\chat\static\_app\immutable\assets\bundle.opWWFVFD.css"; Check: IsCoordinator
+Type: files; Name: "{app}\chat\static\workbox-b3c04f83.js"; Check: IsCoordinator
+
 [Files]
+; Setup reads these before installation. Put them before the large solid CUDA block.
+Source: "{#ProjectRoot}\scripts\Detect-WorkerIP.ps1"; Flags: dontcopy
+Source: "{#ProjectRoot}\scripts\Test-CoordinatorInstallReady.ps1"; Flags: dontcopy
+Source: "{#ProjectRoot}\scripts\Test-WorkerInstallReady.ps1"; Flags: dontcopy
+
 ; Shared CUDA/ggml runtime is stored once in the unified payload.
 Source: "{#ProjectRoot}\runtime\ggml*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "{#ProjectRoot}\runtime\cublas*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
 Source: "{#ProjectRoot}\runtime\cudart*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
-Source: "{#ProjectRoot}\runtime\libomp*.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\libomp.dll"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\LICENSE-LLVM-OpenMP"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\runtime\gpumates-runtime.json"; DestDir: "{app}\runtime"; Flags: ignoreversion
+Source: "{#ProjectRoot}\scripts\Test-RuntimeIntegrity.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\GPUmates.Telemetry.psm1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\scripts\Uninstall-GPUmatesRole.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion
 Source: "{#ProjectRoot}\installer\worker\THIRD-PARTY-NOTICES.txt"; DestDir: "{app}"; Flags: ignoreversion
@@ -69,9 +88,6 @@ Source: "{#ProjectRoot}\scripts\Register-WorkerOnCoordinator.ps1"; DestDir: "{ap
 Source: "{#ProjectRoot}\scripts\Apply-CoordinatorSharing.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsCoordinator
 Source: "{#ProjectRoot}\scripts\Uninstall-Coordinator.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsCoordinator
 Source: "{#ProjectRoot}\scripts\Install-Coordinator.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsCoordinator
-Source: "{#ProjectRoot}\scripts\Test-CoordinatorInstallReady.ps1"; Flags: dontcopy
-Source: "{#ProjectRoot}\config\telemetry-nodes.json"; DestDir: "{app}\config"; Flags: ignoreversion onlyifdoesntexist; Check: IsCoordinator
-Source: "{#ProjectRoot}\config\gpumates-models.ini"; DestDir: "{app}\config"; Flags: ignoreversion onlyifdoesntexist; Check: IsCoordinator
 Source: "{#ProjectRoot}\dashboard\static\*"; DestDir: "{app}\dashboard\static"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsCoordinator
 Source: "{#ProjectRoot}\coordinator\static\*"; DestDir: "{app}\coordinator\static"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsCoordinator
 Source: "{#ProjectRoot}\chat\static\*"; DestDir: "{app}\chat\static"; Flags: ignoreversion recursesubdirs createallsubdirs; Check: IsCoordinator
@@ -81,6 +97,7 @@ Source: "ROLE-COORDINATOR.txt"; DestDir: "{app}"; DestName: "install-role.txt"; 
 ; Worker role.
 Source: "{#ProjectRoot}\runtime\ggml-rpc-server.exe"; DestDir: "{app}\runtime"; Flags: ignoreversion; Check: IsWorker
 Source: "{#ProjectRoot}\scripts\Start-Worker.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
+Source: "{#ProjectRoot}\scripts\GPUmates.Worker.psm1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
 Source: "{#ProjectRoot}\scripts\Configure-WorkerFirewall.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
 Source: "{#ProjectRoot}\scripts\Start-TelemetryAgent.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
 Source: "{#ProjectRoot}\scripts\Configure-MetricsFirewall.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
@@ -93,8 +110,6 @@ Source: "{#ProjectRoot}\scripts\Show-WorkerStatus.ps1"; DestDir: "{app}\scripts"
 Source: "{#ProjectRoot}\scripts\Set-WorkerCache.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
 Source: "{#ProjectRoot}\scripts\Install-Worker.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
 Source: "{#ProjectRoot}\scripts\Uninstall-Worker.ps1"; DestDir: "{app}\scripts"; Flags: ignoreversion; Check: IsWorker
-Source: "{#ProjectRoot}\scripts\Detect-WorkerIP.ps1"; Flags: dontcopy
-Source: "{#ProjectRoot}\scripts\Test-WorkerInstallReady.ps1"; Flags: dontcopy
 Source: "README-WORKER.txt"; DestDir: "{app}"; DestName: "README.txt"; Flags: ignoreversion; Check: IsWorker
 Source: "ROLE-WORKER.txt"; DestDir: "{app}"; DestName: "install-role.txt"; Flags: ignoreversion; Check: IsWorker
 
@@ -103,10 +118,10 @@ Name: "{autoprograms}\GPUmates Coordinator\GPUmates Coordinator"; Filename: "{ap
 Name: "{autoprograms}\GPUmates Coordinator\Readme and safety"; Filename: "{app}\README.txt"; Check: IsCoordinator
 Name: "{autodesktop}\GPUmates Coordinator"; Filename: "{app}\GPUmates-Coordinator.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: IsCoordinator
 Name: "{autoprograms}\GPUmates Worker\Start GPUmates Worker"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\Start-WorkerStack.ps1"""; WorkingDir: "{app}"; Check: IsWorker
-Name: "{autoprograms}\GPUmates Worker\GPUmates Worker Status"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\scripts\Show-WorkerStatus.ps1"""; WorkingDir: "{app}"; Check: IsWorker
+Name: "{autoprograms}\GPUmates Worker\GPUmates Worker Status"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\Show-WorkerStatus.ps1"" -Interactive"; WorkingDir: "{app}"; Check: IsWorker
 Name: "{autoprograms}\GPUmates Worker\Open GPU Dashboard"; Filename: "{code:GetDashboardUrl}"; Check: IsWorker
 Name: "{autoprograms}\GPUmates Worker\GPUmates Worker Cache Settings"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{app}\scripts\Set-WorkerCache.ps1"""; WorkingDir: "{app}"; Comment: "Enable, disable, inspect, or clear the persistent worker tensor cache"; Check: IsWorker
-Name: "{autoprograms}\GPUmates Worker\Forget saved AgentKey"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\scripts\Clear-WorkerAgentKey.ps1"" -Confirm:$false"; WorkingDir: "{app}"; Check: IsWorker
+Name: "{autoprograms}\GPUmates Worker\Forget saved AgentKey"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -NoExit -File ""{app}\scripts\Clear-WorkerAgentKey.ps1"""; WorkingDir: "{app}"; Check: IsWorker
 Name: "{autoprograms}\GPUmates Worker\Readme and safety"; Filename: "{app}\README.txt"; Check: IsWorker
 Name: "{autodesktop}\Start GPUmates Worker"; Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoLogo -NoProfile -ExecutionPolicy Bypass -File ""{app}\scripts\Start-WorkerStack.ps1"""; WorkingDir: "{app}"; Tasks: desktopicon; Check: IsWorker
 
@@ -406,7 +421,8 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := ((PageID = CoordinatorPage.ID) and IsWorker) or
+  Result := ((PageID = RolePage.ID) and (ReadInstalledRole <> '')) or
+            ((PageID = CoordinatorPage.ID) and IsWorker) or
             ((PageID = WorkerPage.ID) and IsCoordinator) or
             ((PageID = CachePage.ID) and IsCoordinator);
 end;
@@ -433,7 +449,7 @@ begin
   begin
     if Text[I] = '.' then
     begin
-      if (Part = '') or (PartIndex > 3) then Exit;
+      if (Part = '') or (Length(Part) > 3) or ((Length(Part) > 1) and (Copy(Part, 1, 1) = '0')) or (PartIndex > 3) then Exit;
       Number := StrToIntDef(Part, -1);
       case PartIndex of
         0: A := Number;

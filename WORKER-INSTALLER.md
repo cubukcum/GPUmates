@@ -18,13 +18,13 @@ upgrading. They otherwise occupy TCP `50052` and `9835`.
 
 ## Install a worker
 
-1. Copy `dist\installer\GPUmates-Setup-0.3.1.exe` to the worker PC.
+1. Copy `dist\installer\GPUmates-Setup-0.4.1.exe` to the worker PC.
 2. Verify the adjacent SHA-256 file after transfer.
 3. Double-click the EXE normally; Setup requests Administrator permission.
 4. Choose **GPU Worker**, then enter a worker name, the coordinator/PC1 IPv4,
    and this worker's detected
    private IPv4.
-5. Leave **Keep model tensor cache on this PC** selected for faster repeat
+5. Leave **Enable persistent worker tensor cache** selected for faster repeat
    loads on a trusted worker.
 6. Leave **Start GPUmates Worker now** selected.
 
@@ -39,7 +39,7 @@ shortcut to remove it.
 
 The PC owner explicitly starts two visible windows from **Start GPUmates
 Worker** and can stop either with `Ctrl+C`. No hidden service or automatic
-startup is installed. Setup shows a **Keep model tensor cache on this PC**
+startup is installed. Setup shows a **Enable persistent worker tensor cache**
 option, enabled by default for faster repeat loads. It stores only the tensor
 data assigned to this worker rather than copying the complete GGUF, and keeps
 that raw model data after unload or restart. Clear or disable it later with
@@ -47,7 +47,7 @@ that raw model data after unload or restart. Clear or disable it later with
 Settings** in the Start Menu; restart the RPC worker after changing the setting.
 
 The cache is stored under
-`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b10488\rpc`. It may use
+`%LOCALAPPDATA%\GPUmates\Worker\TensorCache\b13810\rpc`. It may use
 several gigabytes and has no automatic size quota in the bundled llama.cpp
 runtime. Disabling caching prevents new cache use but deliberately keeps files
 that already exist; use **GPUmates Worker Cache Settings -> Clear cache** to
@@ -59,14 +59,13 @@ model tensor data.
 The worker installer does not remotely modify PC1. Tell the coordinator owner
 the worker name and IP. In PC1's **GPUmates Coordinator** Control Center:
 
-1. Under **GPU nodes**, enter the name and fixed IP in **Add an installed GPU
-   PC**, then choose **Add worker**.
-2. Wait for both **RPC compute** and **Telemetry** to show **ONLINE**. Keep the
-   worker selected for the next router start and save the selection if prompted.
-3. Under **Sharing**, keep the complete chat and dashboard viewer lists, choose
-   **Apply sharing & firewall**, and approve UAC if this PC should use either
-   browser UI. Adding a worker drafts its IP into both lists, but does not apply
-   PC1 firewall access by itself.
+1. In **Devices → Add worker**, enter the name and fixed IP or paste the
+   details copied with **C** in **GPUmates Worker Status**.
+2. Check that **Compute (RPC)** shows **Available**. On the worker,
+   **GPUmates Worker Status** offers **S** to start missing services,
+   **R** to refresh and **T** to open cache settings.
+3. For browser access, check the relevant permissions in **Sharing** and
+   choose **Apply sharing & firewall**. Approve the Windows prompt.
 4. Start or restart the model router so the selected worker joins inference.
 
 Browser-only clients install nothing and go only into the Sharing lists. The
@@ -80,7 +79,7 @@ troubleshooting:
 The script validates the address, backs up and updates
 `config\telemetry-nodes.json`, preserves the complete dashboard client list,
 and prints the exact multi-worker router and Administrator firewall commands.
-Restart the dashboard after manual registration.
+The dashboard picks up registration changes on its next refresh.
 
 For example, two workers use one line on PC1:
 
@@ -96,7 +95,7 @@ The RPC protocol remains experimental, unencrypted, and unauthenticated. Never
 port-forward its ports. The exact-IP firewall rule is the security boundary;
 telemetry additionally requires the AgentKey.
 
-Version `0.3.0` is not Authenticode-signed, so Windows SmartScreen may display
+Version `0.4.1` is not Authenticode-signed, so Windows SmartScreen may display
 **Unknown publisher**. Verify the SHA-256 checksum. A trusted code-signing
 certificate is needed before distributing this as a polished public installer.
 

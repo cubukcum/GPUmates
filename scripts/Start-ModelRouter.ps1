@@ -34,13 +34,14 @@ if ($ListenHost -notin $LoopbackHosts -and [string]::IsNullOrWhiteSpace($ApiKey)
 
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 $ServerExe = (Resolve-Path -LiteralPath (Join-Path $ProjectRoot 'runtime\llama-server.exe')).Path
+& (Join-Path $PSScriptRoot 'Test-RuntimeIntegrity.ps1') -Role Coordinator
 
 if ([string]::IsNullOrWhiteSpace($PresetPath)) {
     $PresetPath = Join-Path $ProjectRoot 'config\gpumates-models.ini'
 }
 $PresetPath = (Resolve-Path -LiteralPath $PresetPath).Path
 
-$PresetLines = Get-Content -LiteralPath $PresetPath
+$PresetLines = Get-Content -LiteralPath $PresetPath -Encoding UTF8
 $ModelPaths = @(
     $PresetLines |
         Where-Object { $_ -match '^\s*model\s*=\s*(.+?)\s*$' } |
@@ -84,8 +85,18 @@ if ($WorkerAddresses.Count -gt 0) {
 }
 
 $OllamaState = $null
+$CheckOllama = $true
 try {
-    $OllamaState = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/ps' -TimeoutSec 2
+    $Listeners = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties().GetActiveTcpListeners()
+    $CheckOllama = $Listeners.Count -gt 0 -and 11434 -in $Listeners.Port
+}
+catch {
+    # If Windows restricts socket enumeration, retain the original HTTP check.
+}
+try {
+    if ($CheckOllama) {
+        $OllamaState = Invoke-RestMethod -Uri 'http://127.0.0.1:11434/api/ps' -TimeoutSec 2
+    }
 }
 catch {
     # Ollama is not running, which is fine.
@@ -131,6 +142,9 @@ $ServerArguments = @(
     '--host', $ListenHost,
     '--port', $Port,
     '--metrics',
+    '--offline',
+    '--no-agent',
+    '--no-ui-mcp-proxy',
     '--ui'
 )
 
@@ -172,7 +186,7 @@ if (Test-Path -LiteralPath (Join-Path $ChatTemplateRoot 'index.html') -PathType 
     $ServerArguments += @('--path', $ChatUiPath)
 }
 else {
-    Write-Warning 'The GPUmates chat UI bundle is missing. Using the native llama.cpp chat without the GPU bar; build chat/Build-ChatUi.ps1 to enable it.'
+    throw 'The verified GPUmates chat UI is missing. Run GPUmates Setup again.'
 }
 
 if ($RpcEndpoints.Count -gt 0) {

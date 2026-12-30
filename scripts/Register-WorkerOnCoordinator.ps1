@@ -40,7 +40,7 @@ if ([string]::IsNullOrWhiteSpace($NodeConfig)) {
     $NodeConfig = Join-Path $ProjectRoot 'config\telemetry-nodes.json'
 }
 $ResolvedNodeConfig = (Resolve-Path -LiteralPath $NodeConfig -ErrorAction Stop).Path
-$Configuration = Get-Content -LiteralPath $ResolvedNodeConfig -Raw | ConvertFrom-Json -ErrorAction Stop
+$Configuration = Get-Content -LiteralPath $ResolvedNodeConfig -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
 if ($Configuration.schemaVersion -ne 1) {
     throw 'The telemetry configuration must use schemaVersion 1.'
 }
@@ -81,11 +81,7 @@ else {
     $ExistingNode.role = 'worker'
 }
 
-$AllowedClients = @($Configuration.dashboard.allowedClientIps | ForEach-Object { [string]$_ })
-if ($WorkerAddress -notin $AllowedClients) {
-    $Configuration.dashboard.allowedClientIps = @($AllowedClients + $WorkerAddress)
-}
-
+# Registering a compute device does not grant dashboard access.
 $Timestamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 $BackupPath = "$ResolvedNodeConfig.backup-$Timestamp"
 Copy-Item -LiteralPath $ResolvedNodeConfig -Destination $BackupPath -ErrorAction Stop
@@ -112,7 +108,7 @@ $AllowedList = $AllowedClientAddresses -join ','
 
 Write-Host "Registered $NodeName at $WorkerAddress."
 Write-Host "Backup: $BackupPath"
-Write-Host 'Restart the GPU dashboard to load the new node.'
+Write-Host 'The GPU dashboard will load the new node on its next refresh.'
 Write-Host ''
 Write-Host 'Router command (one line):'
 Write-Host "& '.\scripts\Start-ModelRouter.ps1' -WorkerIP $RouterList"

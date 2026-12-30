@@ -1,100 +1,101 @@
 [CmdletBinding()]
-param([string]$ConfigPath)
+param([string]$ConfigPath, [switch]$Interactive)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
-    $ConfigPath = Join-Path $env:ProgramData 'GPUmates\Worker\worker.json'
-}
-$ResolvedConfigPath = (Resolve-Path -LiteralPath $ConfigPath -ErrorAction Stop).Path
-$Configuration = Get-Content -LiteralPath $ResolvedConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
-$CacheEnabled = $false
-$CacheProperty = $Configuration.PSObject.Properties['cacheEnabled']
-if ($null -ne $CacheProperty) {
-    if ($CacheProperty.Value -isnot [bool]) {
-        throw 'Invalid GPUmates worker configuration: cacheEnabled must be true or false.'
-    }
-    $CacheEnabled = [bool]$CacheProperty.Value
-}
-$ProjectRoot = Split-Path -Parent $PSScriptRoot
-$RpcExe = (Resolve-Path -LiteralPath (Join-Path $ProjectRoot 'runtime\ggml-rpc-server.exe')).Path
-$TelemetryLauncher = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot 'Start-TelemetryFromConfig.ps1')).Path
-
-function Get-ListeningOwnerIds {
-    param([Parameter(Mandatory)][int]$Port)
+function Show-LocalGpu {
     try {
-        return @(
-            Get-NetTCPConnection -State Listen -LocalPort $Port -ErrorAction Stop |
-                ForEach-Object { [int]$_.OwningProcess } |
-                Select-Object -Unique
-        )
+        $Rows = @(& nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>$null)
+        if ($LASTEXITCODE -ne 0 -or $Rows.Count -eq 0) { throw 'No GPU reported.' }
+        foreach ($Row in $Rows) {
+            $Gpu = $Row -split ',\s*'
+            if ($Gpu.Count -ne 6) { Write-Host "GPU: $Row"; continue }
+            Write-Host ("GPU {0}  {1}  |  {2}%  |  {3}/{4} MiB  |  {5} C" -f $Gpu)
+        }
     }
     catch {
-        $Pattern = '^\s*TCP\s+\S+:' + [regex]::Escape([string]$Port) + '\s+\S+\s+LISTENING\s+(\d+)\s*$'
-        return @(
-            & (Join-Path $env:SystemRoot 'System32\netstat.exe') -ano -p tcp 2>$null |
-                ForEach-Object {
-                    if ($_ -match $Pattern) {
-                        [int]$Matches[1]
+        Write-Warning 'GPU metrics unavailable. Check the NVIDIA driver and run nvidia-smi.'
+    }
+}
+
+function Show-LocalWorker {
+    param($Status)
+    $Config = $Status.config
+    Write-Host "GPUmates Worker  |  $($Config.nodeName)  |  $(Get-Date -Format 'HH:mm:ss')" -ForegroundColor Cyan
+    Write-Host "This PC        $($Config.workerIP)"
+    Write-Host "Coordinator    $($Config.coordinatorIP)"
+    Write-Host ''
+    foreach ($Service in @('RPC', 'Telemetry')) {
+        $Color = switch ($Status.$Service) {
+            'RUNNING'  { 'Green' }
+            'CONFLICT' { 'Red' }
+            default    { 'Yellow' }
+        }
+        Write-Host ('{0,-14} TCP {1,-6} {2}' -f $Service, $Config.($Service + 'Port'), $Status.$Service) -ForegroundColor $Color
+    }
+    Write-Host "Tensor cache   $(if ($Config.cacheEnabled) { 'Enabled' } else { 'Disabled' })"
+    Show-LocalGpu
+    Write-Host ''
+    if (-not $Status.assigned) {
+        Write-Warning 'The saved worker IP is missing. Check your LAN or run Setup with the current IP, then update the coordinator.'
+    }
+    elseif ('CONFLICT' -in @($Status.rpc, $Status.telemetry)) {
+        Write-Warning 'The port owner could not be verified. Close conflicting windows before starting GPUmates.'
+    }
+    elseif ($Status.telemetry -eq 'STARTING') {
+        Write-Host 'Check the telemetry window for an AgentKey prompt.'
+    }
+    elseif ('STOPPED' -in @($Status.rpc, $Status.telemetry)) {
+        Write-Host 'Start GPUmates Worker to open missing windows. Keep both open while sharing this GPU.'
+    }
+    else {
+        Write-Host 'Both services are listening locally. Check connectivity on the coordinator.'
+    }
+    Write-Host "Worker details for the coordinator: $($Config.nodeName) $($Config.workerIP)"
+}
+
+try {
+    Import-Module (Join-Path $PSScriptRoot 'GPUmates.Worker.psm1') -Force
+    if ($Interactive) { $Host.UI.RawUI.WindowTitle = 'GPUmates | Worker status' }
+    do {
+        $Status = Get-GPUmatesWorkerStatus -ConfigPath $ConfigPath
+        if ($Interactive) { Clear-Host }
+        Show-LocalWorker -Status $Status
+        if (-not $Interactive) { return }
+        Write-Host ''
+        Write-Host '[R] Refresh   [S] Start missing   [C] Copy details   [T] Cache   [Q] Quit'
+        do {
+            $Refresh = $false
+            $Choice = (Read-Host 'Choose an action').Trim().ToUpperInvariant()
+            try {
+                switch ($Choice) {
+                    'R' { $Refresh = $true }
+                    'S' {
+                        Start-GPUmatesWorkerServices -ConfigPath $Status.config.path
+                        Write-Host 'Refresh after the windows finish opening.'
                     }
-                } |
-                Select-Object -Unique
-        )
-    }
-}
-
-function Get-ListenerState {
-    param(
-        [Parameter(Mandatory)][int]$Port,
-        [Parameter(Mandatory)][ValidateSet('rpc', 'telemetry')][string]$Service,
-        [Parameter(Mandatory)][string]$ExpectedPath
-    )
-
-    $OwnerIds = @(Get-ListeningOwnerIds -Port $Port)
-    if ($OwnerIds.Count -eq 0) {
-        return 'STOPPED'
-    }
-
-    foreach ($OwnerId in $OwnerIds) {
-        if ($Service -eq 'rpc') {
-            try {
-                $ProcessPath = (Get-Process -Id $OwnerId -ErrorAction Stop).Path
-                if ([string]::Equals([System.IO.Path]::GetFullPath($ProcessPath), $ExpectedPath, [StringComparison]::OrdinalIgnoreCase)) {
-                    return 'RUNNING'
+                    'C' {
+                        Set-Clipboard -Value "$($Status.config.nodeName) $($Status.config.workerIP)"
+                        Write-Host 'Copied the worker name and IP. On the main PC, paste into Devices > Add worker > Worker name.'
+                    }
+                    'T' {
+                        & (Join-Path $PSScriptRoot 'Set-WorkerCache.ps1') -ConfigPath $Status.config.path
+                        $Refresh = $true
+                    }
+                    'Q' { return }
+                    default { Write-Host 'Choose R, S, C, T or Q.' }
                 }
             }
             catch {
-                # Continue to the conflict result.
+                Write-Host $_.Exception.Message -ForegroundColor Red
             }
-        }
-        else {
-            try {
-                $CommandLine = [string](Get-CimInstance Win32_Process -Filter "ProcessId = $OwnerId" -ErrorAction Stop).CommandLine
-                if (-not [string]::IsNullOrWhiteSpace($CommandLine) -and
-                    $CommandLine.IndexOf($ExpectedPath, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                    return 'RUNNING'
-                }
-            }
-            catch {
-                # Continue to the conflict result.
-            }
-        }
-    }
-    return 'CONFLICT'
+        } until ($Refresh)
+    } while ($Interactive)
 }
-
-$Gpu = @(& nvidia-smi.exe --query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu --format=csv,noheader,nounits 2>$null)
-$RpcState = Get-ListenerState -Port ([int]$Configuration.rpcPort) -Service rpc -ExpectedPath $RpcExe
-$TelemetryState = Get-ListenerState -Port ([int]$Configuration.telemetryPort) -Service telemetry -ExpectedPath $TelemetryLauncher
-
-Write-Host "GPUmates node: $($Configuration.nodeName)"
-Write-Host "Worker address: $($Configuration.workerIP)"
-Write-Host "Coordinator: $($Configuration.coordinatorIP)"
-Write-Host "RPC $($Configuration.rpcPort): $RpcState"
-Write-Host "Telemetry $($Configuration.telemetryPort): $TelemetryState"
-Write-Host "RPC tensor caching: $(if ($CacheEnabled) { 'ENABLED' } else { 'disabled' })"
-if ($Gpu.Count -gt 0) {
-    Write-Host 'GPU index, name, utilization %, VRAM used MiB, VRAM total MiB, temperature C:'
-    $Gpu | ForEach-Object { Write-Host "  $_" }
+catch {
+    if (-not $Interactive) { throw }
+    Write-Host $_.Exception.Message -ForegroundColor Red
+    [void](Read-Host 'Press Enter to close')
+    exit 1
 }

@@ -31,6 +31,7 @@ Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
 Import-Module (Join-Path $PSScriptRoot 'GPUmates.Telemetry.psm1') -Force
+Add-Type -AssemblyName System.Net.Http
 $ProjectRoot = Split-Path -Parent $PSScriptRoot
 if ([string]::IsNullOrWhiteSpace($NodeConfig)) {
     $NodeConfig = Join-Path $ProjectRoot 'config\telemetry-nodes.json'
@@ -119,6 +120,8 @@ function Get-SafeFetchError {
 
     $Exception = $ErrorRecord.Exception
     while ($null -ne $Exception) {
+        if ($Exception -is [OperationCanceledException]) { return 'timeout' }
+        if ($Exception -is [Net.Sockets.SocketException]) { return 'unreachable' }
         if ($Exception -is [Net.WebException]) {
             switch ($Exception.Status) {
                 ([Net.WebExceptionStatus]::Timeout) { return 'timeout' }
@@ -186,9 +189,7 @@ function Get-OfflineNode {
 function Get-RemoteNodeSnapshot {
     param(
         [Parameter(Mandatory)][object]$Node,
-        [string]$Token,
-        [bool]$UseAuthentication,
-        [int]$TimeoutMilliseconds
+        [AllowNull()][object]$PendingRequest
     )
 
     $IsLocal = [bool](Get-ConfigProperty -InputObject $Node -Name 'local' -DefaultValue $false)
@@ -208,28 +209,47 @@ function Get-RemoteNodeSnapshot {
         }
     }
 
-    $Header = @{}
-    if ($UseAuthentication) {
-        $Header['X-GPUmates-Agent-Key'] = $Token
-    }
-    $Uri = [uri]"http://$($Node.host):$($Node.port)/api/v1/metrics"
+    $Response = $null
     try {
-        $Snapshot = Invoke-GPUmatesHttpGet -Uri $Uri -Header $Header -TimeoutMilliseconds $TimeoutMilliseconds
-        $SchemaVersion = Get-ConfigProperty -InputObject $Snapshot -Name 'schemaVersion'
-        $Online = Get-ConfigProperty -InputObject $Snapshot -Name 'online' -DefaultValue $false
-        $NodeObject = Get-ConfigProperty -InputObject $Snapshot -Name 'node'
-        $Gpu = Get-ConfigProperty -InputObject $Snapshot -Name 'gpu'
-        if ($SchemaVersion -ne 1 -or -not $Online -or $null -eq $NodeObject -or $null -eq $Gpu) {
+        $Response = $PendingRequest.GetAwaiter().GetResult()
+        switch ([int]$Response.StatusCode) {
+            200 { break }
+            401 { return Get-OfflineNode -Node $Node -ErrorCode 'unauthorized' }
+            403 { return Get-OfflineNode -Node $Node -ErrorCode 'forbidden' }
+            503 { return Get-OfflineNode -Node $Node -ErrorCode 'telemetry_unavailable' }
+            default { return Get-OfflineNode -Node $Node -ErrorCode 'http_error' }
+        }
+        $Snapshot = $Response.Content.ReadAsStringAsync().GetAwaiter().GetResult() | ConvertFrom-Json -ErrorAction Stop
+        if ($Snapshot.schemaVersion -ne 1 -or $Snapshot.online -isnot [bool] -or -not $Snapshot.online -or
+            $Snapshot.gpu -isnot [array]) {
             throw 'The telemetry response does not match schema version 1.'
         }
         $ExpectedNodeIP = [string](Get-ConfigProperty -InputObject $Node -Name 'displayIp' -DefaultValue $Node.host)
-        if ([string]$NodeObject.ip -ne $ExpectedNodeIP) {
+        if ([string]$Snapshot.node.ip -ne $ExpectedNodeIP) {
             throw 'The telemetry node identity did not match its configured address.'
+        }
+        # Keep labels consistent with the Control Center even if a PC has been renamed there.
+        $Snapshot.node = [pscustomobject]@{
+            ip   = $ExpectedNodeIP
+            name = [string](Get-ConfigProperty -InputObject $Node -Name 'name' -DefaultValue $Snapshot.node.name)
+            role = [string](Get-ConfigProperty -InputObject $Node -Name 'role' -DefaultValue 'worker')
+        }
+        foreach ($Gpu in $Snapshot.gpu) {
+            if ($null -eq $Gpu -or $Gpu.name -isnot [string]) { throw 'Invalid GPU entry.' }
+            foreach ($Field in @('memoryUsedMiB', 'memoryTotalMiB', 'utilizationPct')) {
+                $Value = Get-ConfigProperty -InputObject $Gpu -Name $Field
+                if ($null -ne $Value -and ($Value -isnot [ValueType] -or -not ([double]$Value -ge 0))) {
+                    throw 'Invalid GPU measurement.'
+                }
+            }
         }
         return $Snapshot
     }
     catch {
         return Get-OfflineNode -Node $Node -ErrorCode (Get-SafeFetchError -ErrorRecord $_)
+    }
+    finally {
+        if ($Response) { $Response.Dispose() }
     }
 }
 
@@ -399,26 +419,31 @@ function Get-LlamaStatus {
 function Get-ClusterSnapshot {
     param(
         [Parameter(Mandatory)][object[]]$ConfiguredNode,
-        [string]$AgentToken,
-        [bool]$UseAgentAuthentication,
+        [Parameter(Mandatory)][Net.Http.HttpClient]$AgentClient,
         [int]$TimeoutMilliseconds,
         [Parameter(Mandatory)][object]$LlamaConfig,
         [string]$LlamaApiKey,
         [Parameter(Mandatory)][string]$AllowedCoordinatorIP
     )
 
-    $Snapshots = @($ConfiguredNode | ForEach-Object {
-            Get-RemoteNodeSnapshot `
-                -Node $_ `
-                -Token $AgentToken `
-                -UseAuthentication $UseAgentAuthentication `
-                -TimeoutMilliseconds $TimeoutMilliseconds
-        })
+    # Dispatch all remote samples before collecting the local GPU. A slow group of
+    # workers now costs one HTTP timeout, while results stay in configured order.
+    $Pending = @{}
+    foreach ($Node in $ConfiguredNode) {
+        if (-not (Get-ConfigProperty -InputObject $Node -Name 'local' -DefaultValue $false)) {
+            $Address = [Net.IPAddress]::Parse([string]$Node.host).IPAddressToString
+            $Pending[$Node] = $AgentClient.GetAsync("http://${Address}:$([int]$Node.port)/api/v1/metrics")
+        }
+    }
+    $Snapshots = @(foreach ($Node in $ConfiguredNode) {
+        Get-RemoteNodeSnapshot -Node $Node -PendingRequest $Pending[$Node]
+    })
 
     [int]$GpuCount = 0
     [double]$GpuMemoryUsedMiB = 0
     [double]$GpuMemoryTotalMiB = 0
     [double]$WeightedUtilizationTotal = 0
+    [double]$UtilizationMemoryMiB = 0
     [double]$UtilizationTotal = 0
     [int]$UtilizationCount = 0
     [int]$NodesOnline = 0
@@ -444,14 +469,15 @@ function Get-ClusterSnapshot {
                 $UtilizationCount++
                 if ($null -ne $Total) {
                     $WeightedUtilizationTotal += [double]$Utilization * [double]$Total
+                    $UtilizationMemoryMiB += [double]$Total
                 }
             }
         }
     }
 
     $WeightedUtilization = $null
-    if ($GpuMemoryTotalMiB -gt 0) {
-        $WeightedUtilization = [math]::Round($WeightedUtilizationTotal / $GpuMemoryTotalMiB, 1)
+    if ($UtilizationMemoryMiB -gt 0) {
+        $WeightedUtilization = [math]::Round($WeightedUtilizationTotal / $UtilizationMemoryMiB, 1)
     }
     $AverageUtilization = $null
     if ($UtilizationCount -gt 0) {
@@ -559,94 +585,108 @@ if ($AllowUnauthenticatedAgents -and -not [string]::IsNullOrEmpty($AgentAccessTo
 }
 
 $ResolvedNodeConfig = (Resolve-Path -LiteralPath $NodeConfig -ErrorAction Stop).Path
-$Configuration = Get-Content -LiteralPath $ResolvedNodeConfig -Raw | ConvertFrom-Json -ErrorAction Stop
-if ((Get-ConfigProperty -InputObject $Configuration -Name 'schemaVersion') -ne 1) {
-    throw 'The node configuration must use schemaVersion 1.'
-}
-$DashboardConfig = Get-ConfigProperty -InputObject $Configuration -Name 'dashboard' -DefaultValue ([pscustomobject]@{})
-$ConfiguredClientIP = @(Get-ConfigProperty -InputObject $DashboardConfig -Name 'allowedClientIps' -DefaultValue @())
-$AllowedDashboardClientAddress = [Collections.Generic.List[string]]::new()
-foreach ($ClientIPText in $ConfiguredClientIP) {
-    $ParsedClientIP = $null
-    if (-not [Net.IPAddress]::TryParse([string]$ClientIPText, [ref]$ParsedClientIP) -or
-        -not (Test-PrivateOrLoopbackIPv4 -Address $ParsedClientIP) -or
-        $ParsedClientIP.Equals([Net.IPAddress]::Any) -or
-        $ParsedClientIP.Equals([Net.IPAddress]::Broadcast)) {
-        throw "Dashboard allowedClientIps contains an invalid or public address: $ClientIPText"
+
+function ConvertFrom-DashboardConfig {
+    param([Parameter(Mandatory)][string]$Contents)
+    $Configuration = $Contents | ConvertFrom-Json -ErrorAction Stop
+    if ((Get-ConfigProperty -InputObject $Configuration -Name 'schemaVersion') -ne 1) {
+        throw 'The node configuration must use schemaVersion 1.'
     }
-    if (-not $AllowedDashboardClientAddress.Contains($ParsedClientIP.IPAddressToString)) {
-        $AllowedDashboardClientAddress.Add($ParsedClientIP.IPAddressToString)
+    $DashboardConfig = Get-ConfigProperty -InputObject $Configuration -Name 'dashboard' -DefaultValue ([pscustomobject]@{})
+    $ConfiguredClientIP = @(Get-ConfigProperty -InputObject $DashboardConfig -Name 'allowedClientIps' -DefaultValue @())
+    $AllowedDashboardClientAddress = [Collections.Generic.List[string]]::new()
+    foreach ($ClientIPText in $ConfiguredClientIP) {
+        $ParsedClientIP = $null
+        if (-not [Net.IPAddress]::TryParse([string]$ClientIPText, [ref]$ParsedClientIP) -or
+            -not (Test-PrivateOrLoopbackIPv4 -Address $ParsedClientIP) -or
+            $ParsedClientIP.Equals([Net.IPAddress]::Any) -or
+            $ParsedClientIP.Equals([Net.IPAddress]::Broadcast)) {
+            throw "Dashboard allowedClientIps contains an invalid or public address: $ClientIPText"
+        }
+        if (-not $AllowedDashboardClientAddress.Contains($ParsedClientIP.IPAddressToString)) {
+            $AllowedDashboardClientAddress.Add($ParsedClientIP.IPAddressToString)
+        }
     }
-}
-foreach ($LocalClientAddress in @($ListenIP.IPAddressToString, '127.0.0.1')) {
-    if (-not $AllowedDashboardClientAddress.Contains($LocalClientAddress)) {
-        $AllowedDashboardClientAddress.Add($LocalClientAddress)
+    foreach ($LocalClientAddress in @($ListenIP.IPAddressToString, '127.0.0.1')) {
+        if (-not $AllowedDashboardClientAddress.Contains($LocalClientAddress)) {
+            $AllowedDashboardClientAddress.Add($LocalClientAddress)
+        }
     }
-}
-$ConfiguredNodes = @(Get-ConfigProperty -InputObject $Configuration -Name 'nodes' -DefaultValue @())
-if ($ConfiguredNodes.Count -eq 0) {
-    throw 'The node configuration contains no nodes.'
-}
-$SeenHostPort = @{}
-[int]$LocalNodeCount = 0
-$LocalCoordinatorDisplayIP = $null
-foreach ($Node in $ConfiguredNodes) {
-    $ParsedHost = $null
-    if (-not [Net.IPAddress]::TryParse([string]$Node.host, [ref]$ParsedHost) -or
-        $ParsedHost.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
-        $ParsedHost.Equals([Net.IPAddress]::Any) -or
-        $ParsedHost.Equals([Net.IPAddress]::Broadcast) -or
-        -not (Test-PrivateOrLoopbackIPv4 -Address $ParsedHost)) {
-        throw "Telemetry node '$($Node.name)' must use a loopback or RFC1918 IPv4 host."
+    $ConfiguredNodes = @(Get-ConfigProperty -InputObject $Configuration -Name 'nodes' -DefaultValue @())
+    if ($ConfiguredNodes.Count -eq 0) {
+        throw 'The node configuration contains no nodes.'
     }
-    [int]$NodePort = 0
-    if (-not [int]::TryParse([string]$Node.port, [ref]$NodePort) -or $NodePort -lt 1024 -or $NodePort -gt 65535) {
-        throw "Telemetry node '$($Node.name)' has an invalid port."
+    $SeenHostPort = @{}
+    [int]$LocalNodeCount = 0
+    $LocalCoordinatorDisplayIP = $null
+    foreach ($Node in $ConfiguredNodes) {
+        $ParsedHost = $null
+        if (-not [Net.IPAddress]::TryParse([string]$Node.host, [ref]$ParsedHost) -or
+            $ParsedHost.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
+            $ParsedHost.Equals([Net.IPAddress]::Any) -or
+            $ParsedHost.Equals([Net.IPAddress]::Broadcast) -or
+            -not (Test-PrivateOrLoopbackIPv4 -Address $ParsedHost)) {
+            throw "Telemetry node '$($Node.name)' must use a loopback or RFC1918 IPv4 host."
+        }
+        [int]$NodePort = 0
+        if (-not [int]::TryParse([string]$Node.port, [ref]$NodePort) -or $NodePort -lt 1024 -or $NodePort -gt 65535) {
+            throw "Telemetry node '$($Node.name)' has an invalid port."
+        }
+        $Identity = "$($ParsedHost.IPAddressToString):$NodePort"
+        if ($SeenHostPort.ContainsKey($Identity)) {
+            throw "Duplicate telemetry node endpoint: $Identity"
+        }
+        $SeenHostPort[$Identity] = $true
+        if ([bool](Get-ConfigProperty -InputObject $Node -Name 'local' -DefaultValue $false)) {
+            $LocalNodeCount++
+        }
+        $DisplayIPText = [string](Get-ConfigProperty -InputObject $Node -Name 'displayIp' -DefaultValue $Node.host)
+        $ParsedDisplayIP = $null
+        if (-not [Net.IPAddress]::TryParse($DisplayIPText, [ref]$ParsedDisplayIP) -or
+            $ParsedDisplayIP.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
+            $ParsedDisplayIP.Equals([Net.IPAddress]::Any) -or
+            $ParsedDisplayIP.Equals([Net.IPAddress]::Broadcast) -or
+            -not (Test-PrivateOrLoopbackIPv4 -Address $ParsedDisplayIP)) {
+            throw "Telemetry node '$($Node.name)' must use a loopback or RFC1918 IPv4 displayIp."
+        }
+        if ([bool](Get-ConfigProperty -InputObject $Node -Name 'local' -DefaultValue $false)) {
+            $LocalCoordinatorDisplayIP = $ParsedDisplayIP.IPAddressToString
+        }
     }
-    $Identity = "$($ParsedHost.IPAddressToString):$NodePort"
-    if ($SeenHostPort.ContainsKey($Identity)) {
-        throw "Duplicate telemetry node endpoint: $Identity"
+    if ($LocalNodeCount -ne 1 -or [string]::IsNullOrWhiteSpace($LocalCoordinatorDisplayIP)) {
+        throw 'The node configuration must contain exactly one local telemetry node.'
     }
-    $SeenHostPort[$Identity] = $true
-    if ([bool](Get-ConfigProperty -InputObject $Node -Name 'local' -DefaultValue $false)) {
-        $LocalNodeCount++
+    $AssignedCoordinatorIP = @(
+        [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+            Where-Object { $_.OperationalStatus -eq [Net.NetworkInformation.OperationalStatus]::Up } |
+            ForEach-Object { $_.GetIPProperties().UnicastAddresses } |
+            Where-Object { $_.Address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork } |
+            ForEach-Object { $_.Address.IPAddressToString }
+    )
+    if ($LocalCoordinatorDisplayIP -notin $AssignedCoordinatorIP) {
+        throw "The local coordinator displayIp $LocalCoordinatorDisplayIP is not assigned to this PC."
     }
-    $DisplayIPText = [string](Get-ConfigProperty -InputObject $Node -Name 'displayIp' -DefaultValue $Node.host)
-    $ParsedDisplayIP = $null
-    if (-not [Net.IPAddress]::TryParse($DisplayIPText, [ref]$ParsedDisplayIP) -or
-        $ParsedDisplayIP.AddressFamily -ne [Net.Sockets.AddressFamily]::InterNetwork -or
-        $ParsedDisplayIP.Equals([Net.IPAddress]::Any) -or
-        $ParsedDisplayIP.Equals([Net.IPAddress]::Broadcast) -or
-        -not (Test-PrivateOrLoopbackIPv4 -Address $ParsedDisplayIP)) {
-        throw "Telemetry node '$($Node.name)' must use a loopback or RFC1918 IPv4 displayIp."
+
+    # Chat and metrics keep separate keys. Only the coordinator's exact chat origins
+    # can read this API from a browser; worker agents do not enable CORS.
+    $AllowedChatOrigins = @(
+        "http://${LocalCoordinatorDisplayIP}:8080",
+        'http://127.0.0.1:8080',
+        'http://localhost:8080'
+    )
+
+    $LlamaConfig = Get-ConfigProperty -InputObject $Configuration -Name 'llama' -DefaultValue ([pscustomobject]@{ enabled = $false })
+    return [pscustomobject]@{
+        Clients = $AllowedDashboardClientAddress
+        Nodes = $ConfiguredNodes
+        CoordinatorIP = $LocalCoordinatorDisplayIP
+        ChatOrigins = $AllowedChatOrigins
+        Llama = $LlamaConfig
     }
-    if ([bool](Get-ConfigProperty -InputObject $Node -Name 'local' -DefaultValue $false)) {
-        $LocalCoordinatorDisplayIP = $ParsedDisplayIP.IPAddressToString
-    }
-}
-if ($LocalNodeCount -ne 1 -or [string]::IsNullOrWhiteSpace($LocalCoordinatorDisplayIP)) {
-    throw 'The node configuration must contain exactly one local telemetry node.'
-}
-$AssignedCoordinatorIP = @(
-    [Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
-        Where-Object { $_.OperationalStatus -eq [Net.NetworkInformation.OperationalStatus]::Up } |
-        ForEach-Object { $_.GetIPProperties().UnicastAddresses } |
-        Where-Object { $_.Address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork } |
-        ForEach-Object { $_.Address.IPAddressToString }
-)
-if ($LocalCoordinatorDisplayIP -notin $AssignedCoordinatorIP) {
-    throw "The local coordinator displayIp $LocalCoordinatorDisplayIP is not assigned to this PC."
 }
 
-# Chat and metrics keep separate keys. Only the coordinator's exact chat origins
-# can read this API from a browser; worker agents do not enable CORS.
-$AllowedChatOrigins = @(
-    "http://${LocalCoordinatorDisplayIP}:8080",
-    'http://127.0.0.1:8080',
-    'http://localhost:8080'
-)
-
-$LlamaConfig = Get-ConfigProperty -InputObject $Configuration -Name 'llama' -DefaultValue ([pscustomobject]@{ enabled = $false })
+$ConfigText = [IO.File]::ReadAllText($ResolvedNodeConfig)
+$Settings = ConvertFrom-DashboardConfig -Contents $ConfigText
 if ([string]::IsNullOrWhiteSpace($DashboardRoot)) {
     $Candidates = @(
         (Join-Path $ProjectRoot 'dashboard\static'),
@@ -661,7 +701,7 @@ if (-not [string]::IsNullOrWhiteSpace($DashboardRoot)) {
 }
 
 $Listener = [Net.Sockets.TcpListener]::new($ListenIP, $Port)
-$CachedCluster = $null
+$CachedClusterBytes = $null
 $ClusterCachedAt = [DateTimeOffset]::MinValue
 $SecurityHeader = @{
     'Content-Security-Policy' = "default-src 'self'; connect-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
@@ -669,10 +709,20 @@ $SecurityHeader = @{
     'X-Frame-Options'        = 'DENY'
 }
 
+$Handler = [Net.Http.HttpClientHandler]::new()
+$Handler.AllowAutoRedirect = $false
+$Handler.UseProxy = $false
+$Handler.UseCookies = $false
+$AgentClient = [Net.Http.HttpClient]::new($Handler)
 try {
+    $AgentClient.Timeout = [TimeSpan]::FromMilliseconds($NodeTimeoutMilliseconds)
+    $AgentClient.MaxResponseContentBufferSize = 1MB
+    if (-not $AllowUnauthenticatedAgents) {
+        $AgentClient.DefaultRequestHeaders.Add('X-GPUmates-Agent-Key', $AgentAccessToken)
+    }
     $Listener.Start()
     Write-Host "GPUmates dashboard listening on http://$($ListenIP.IPAddressToString):$Port"
-    Write-Host "Allowed dashboard client IP(s): $($AllowedDashboardClientAddress -join ', ')"
+    Write-Host "Allowed dashboard client IP(s): $($Settings.Clients -join ', ')"
     Write-Host "Node configuration: $ResolvedNodeConfig"
     if ($ResolvedDashboardRoot) {
         Write-Host "Static dashboard: $ResolvedDashboardRoot"
@@ -693,7 +743,28 @@ try {
             $RemoteIP = ([Net.IPEndPoint]$Client.Client.RemoteEndPoint).Address.IPAddressToString
             $Stream = $Client.GetStream()
 
-            if (-not $AllowedDashboardClientAddress.Contains($RemoteIP)) {
+            # Apply edits before checking client permissions, even when returning
+            # cached metrics. Never serve an old allowlist if a reload fails.
+            try {
+                $LatestConfig = [IO.File]::ReadAllText($ResolvedNodeConfig)
+                if (-not $LatestConfig.Equals($ConfigText, [StringComparison]::Ordinal)) {
+                    $Settings = ConvertFrom-DashboardConfig -Contents $LatestConfig
+                    $ConfigText = $LatestConfig
+                    $CachedClusterBytes = $null
+                }
+            }
+            catch {
+                # Drain requests from known clients so closing the socket doesn't
+                # discard the 503 while the request is still buffered on Windows.
+                if ($Settings.Clients.Contains($RemoteIP)) {
+                    try { $null = Read-GPUmatesHttpRequest -Stream $Stream -AllowOptions } catch { }
+                }
+                $Body = ConvertTo-GPUmatesJsonBytes -InputObject @{ error = 'configuration_unavailable' }
+                Write-GPUmatesHttpResponse -Stream $Stream -StatusCode 503 -ReasonPhrase 'Service Unavailable' -Body $Body -AdditionalHeader $SecurityHeader
+                continue
+            }
+
+            if (-not $Settings.Clients.Contains($RemoteIP)) {
                 $Body = ConvertTo-GPUmatesJsonBytes -InputObject ([ordered]@{ error = 'forbidden' })
                 Write-GPUmatesHttpResponse -Stream $Stream -StatusCode 403 -ReasonPhrase 'Forbidden' -Body $Body -AdditionalHeader $SecurityHeader
                 continue
@@ -736,8 +807,8 @@ try {
                 if ($Request.headers.ContainsKey('origin')) {
                     $Origin = [string]$Request.headers['origin']
                     $IsLoopbackOrigin = $Origin -cin @('http://127.0.0.1:8080', 'http://localhost:8080')
-                    $IsCoordinatorClient = $RemoteIP -in @('127.0.0.1', $LocalCoordinatorDisplayIP)
-                    if ($AllowedChatOrigins -cnotcontains $Origin -or ($IsLoopbackOrigin -and -not $IsCoordinatorClient)) {
+                    $IsCoordinatorClient = $RemoteIP -in @('127.0.0.1', $Settings.CoordinatorIP)
+                    if ($Settings.ChatOrigins -cnotcontains $Origin -or ($IsLoopbackOrigin -and -not $IsCoordinatorClient)) {
                         $Body = ConvertTo-GPUmatesJsonBytes -InputObject ([ordered]@{ error = 'origin_not_allowed' })
                         Write-GPUmatesHttpResponse -Stream $Stream -StatusCode 403 -ReasonPhrase 'Forbidden' -Body $Body -AdditionalHeader $ApiHeader -HeadOnly:($Request.method -eq 'HEAD')
                         continue
@@ -790,23 +861,22 @@ try {
 
                 try {
                     $Now = [DateTimeOffset]::UtcNow
-                    if ($null -eq $CachedCluster -or ($Now - $ClusterCachedAt).TotalSeconds -ge $CacheSeconds) {
-                        $CachedCluster = Get-ClusterSnapshot `
-                            -ConfiguredNode $ConfiguredNodes `
-                            -AgentToken $AgentAccessToken `
-                            -UseAgentAuthentication (-not $AllowUnauthenticatedAgents) `
+                    if ($null -eq $CachedClusterBytes -or ($Now - $ClusterCachedAt).TotalSeconds -ge $CacheSeconds) {
+                        $Cluster = Get-ClusterSnapshot `
+                            -ConfiguredNode $Settings.Nodes `
+                            -AgentClient $AgentClient `
                             -TimeoutMilliseconds $NodeTimeoutMilliseconds `
-                            -LlamaConfig $LlamaConfig `
+                            -LlamaConfig $Settings.Llama `
                             -LlamaApiKey $LlamaApiKey `
-                            -AllowedCoordinatorIP $LocalCoordinatorDisplayIP
+                            -AllowedCoordinatorIP $Settings.CoordinatorIP
+                        $CachedClusterBytes = ConvertTo-GPUmatesJsonBytes -InputObject $Cluster -Depth 20
                         $ClusterCachedAt = [DateTimeOffset]::UtcNow
                     }
-                    $Body = ConvertTo-GPUmatesJsonBytes -InputObject $CachedCluster -Depth 20
                     Write-GPUmatesHttpResponse `
                         -Stream $Stream `
                         -StatusCode 200 `
                         -ReasonPhrase 'OK' `
-                        -Body $Body `
+                        -Body $CachedClusterBytes `
                         -AdditionalHeader $ApiHeader `
                         -HeadOnly:($Request.method -eq 'HEAD')
                 }
@@ -874,4 +944,5 @@ try {
 }
 finally {
     $Listener.Stop()
+    $AgentClient.Dispose()
 }

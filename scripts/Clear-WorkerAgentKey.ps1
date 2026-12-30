@@ -1,4 +1,4 @@
-[CmdletBinding(SupportsShouldProcess)]
+[CmdletBinding(SupportsShouldProcess, ConfirmImpact = 'High')]
 param()
 
 Set-StrictMode -Version Latest
@@ -12,6 +12,6 @@ if (-not (Test-Path -LiteralPath $SecretPath -PathType Leaf)) {
 
 if ($PSCmdlet.ShouldProcess($SecretPath, 'Delete the DPAPI-protected AgentKey')) {
     Remove-Item -LiteralPath $SecretPath -Force
-    Write-Host 'The saved AgentKey was removed. It will be requested next time monitoring starts.'
+    Write-Host 'The saved AgentKey was removed. Close the telemetry window and start GPUmates Worker to enter a new key.'
 }
 

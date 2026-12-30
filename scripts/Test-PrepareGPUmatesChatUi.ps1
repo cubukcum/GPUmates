@@ -24,15 +24,25 @@ try {
     $WorkerTemplate = 'const revision = "__GPUMATES_INDEX_REVISION__";'
     [IO.File]::WriteAllText((Join-Path $TemplateRoot 'index.html'), $IndexTemplate, $Utf8)
     [IO.File]::WriteAllText((Join-Path $TemplateRoot 'sw.js'), $WorkerTemplate, $Utf8)
-    [IO.File]::WriteAllText((Join-Path $TemplateRoot 'gpumates-build.json'), '{}', $Utf8)
+    [IO.File]::WriteAllText((Join-Path $TemplateRoot 'service-worker.js'), $WorkerTemplate, $Utf8)
+    [IO.File]::WriteAllText((Join-Path $TemplateRoot 'assets\stale.js'), 'legacy', $Utf8)
+    function Write-TestManifest {
+        $Files = foreach ($Path in 'sw.js','service-worker.js','index.html','assets/chat.js') {
+            @{ path = $Path; sha256 = (Get-FileHash -LiteralPath (Join-Path $TemplateRoot $Path)).Hash }
+        }
+        $Json = @{schemaVersion=2; files=$Files} | ConvertTo-Json -Depth 4
+        [IO.File]::WriteAllText((Join-Path $TemplateRoot 'gpumates-build.json'), $Json, $Utf8)
+    }
     $SourceAsset = Join-Path $TemplateRoot 'assets\chat.js'
     [IO.File]::WriteAllText($SourceAsset, 'initial asset', $Utf8)
+    Write-TestManifest
 
     $Prepared = & $Helper -TemplateRoot $TemplateRoot -OutputRoot $OutputRoot -DashboardBaseUrl 'http://192.168.1.14:8090/'
     Assert-Condition ($Prepared -eq $OutputRoot) 'Helper must return its dedicated output directory.'
     $IndexPath = Join-Path $OutputRoot 'index.html'
     $WorkerPath = Join-Path $OutputRoot 'sw.js'
     $AssetPath = Join-Path $OutputRoot 'assets\chat.js'
+    Assert-Condition (-not (Test-Path -LiteralPath (Join-Path $OutputRoot 'assets\stale.js'))) 'Never serve legacy assets outside the current manifest.'
     Assert-Condition ([IO.File]::ReadAllText($IndexPath).Contains('content="http://192.168.1.14:8090"')) 'The index must contain the normalized dashboard URL.'
     Assert-Condition ([IO.File]::ReadAllText((Join-Path $TemplateRoot 'index.html')) -eq $IndexTemplate) 'Preparing chat must not modify the installed index template.'
     Assert-Condition ([IO.File]::ReadAllText((Join-Path $TemplateRoot 'sw.js')) -eq $WorkerTemplate) 'Preparing chat must not modify the installed service worker.'
@@ -48,8 +58,14 @@ try {
     $UpdatedHash = (Get-FileHash -LiteralPath $IndexPath -Algorithm SHA256).Hash.ToLowerInvariant()
     Assert-Condition ($UpdatedHash -ne $InitialHash) 'Changing dashboard address must regenerate the index.'
     Assert-Condition ([IO.File]::ReadAllText($WorkerPath).Contains($UpdatedHash)) 'Changing dashboard address must update the cached index revision.'
+    Assert-Condition ([IO.File]::ReadAllText((Join-Path $OutputRoot 'service-worker.js')).Contains($UpdatedHash)) 'Update the new PWA service worker too.'
 
     [IO.File]::WriteAllText($SourceAsset, 'updated asset with different length', $Utf8)
+    $Rejected = $false
+    try { & $Helper -TemplateRoot $TemplateRoot -OutputRoot $OutputRoot -DashboardBaseUrl 'http://localhost:8090' | Out-Null }
+    catch { $Rejected = $_.Exception.Message -like '*failed verification*' }
+    Assert-Condition $Rejected 'Tampered chat asset accepted.'
+    Write-TestManifest
     & $Helper -TemplateRoot $TemplateRoot -OutputRoot $OutputRoot -DashboardBaseUrl 'http://localhost:8090' | Out-Null
     Assert-Condition ([IO.File]::ReadAllText($AssetPath) -eq 'updated asset with different length') 'Updated build assets must replace prepared copies.'
 

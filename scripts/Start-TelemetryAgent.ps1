@@ -67,8 +67,9 @@ if ($AllowUnauthenticated -and -not [string]::IsNullOrEmpty($AccessToken)) {
 $ResolvedNvidiaSmi = Resolve-GPUmatesNvidiaSmi -NvidiaSmiPath $NvidiaSmiPath
 $AllowedClientAddress = @($AllowedClientIP | ForEach-Object { $_.IPAddressToString } | Select-Object -Unique)
 $Listener = [Net.Sockets.TcpListener]::new($ListenIP, $Port)
-$CachedSnapshot = $null
+$CachedBody = $null
 $LastSampleAt = [DateTimeOffset]::MinValue
+$KeyWarningShown = $false
 
 try {
     $Listener.Start()
@@ -86,6 +87,9 @@ try {
         $Client = $null
         $Stream = $null
         try {
+            # Return to PowerShell while idle so Ctrl+C can close this window
+            # before an upgrade, even when the coordinator is offline.
+            if (-not $Listener.Server.Poll(250000, [Net.Sockets.SelectMode]::SelectRead)) { continue }
             $Client = $Listener.AcceptTcpClient()
             $Client.ReceiveTimeout = 3000
             $Client.SendTimeout = 3000
@@ -114,6 +118,10 @@ try {
             }
             if (-not $AllowUnauthenticated -and
                 -not (Test-GPUmatesAccessToken -Expected $AccessToken -Presented $PresentedToken)) {
+                if (-not $KeyWarningShown -and -not [string]::IsNullOrWhiteSpace($PresentedToken)) {
+                    Write-Warning 'The coordinator supplied a different AgentKey. Check the key on both PCs. To replace a saved key, close telemetry, choose Forget saved AgentKey and start GPUmates Worker again.'
+                    $KeyWarningShown = $true
+                }
                 $Body = ConvertTo-GPUmatesJsonBytes -InputObject ([ordered]@{ error = 'unauthorized' })
                 Write-GPUmatesHttpResponse `
                     -Stream $Stream `
@@ -125,6 +133,7 @@ try {
                 continue
             }
 
+            $KeyWarningShown = $false
             switch ($Request.path) {
                 '/health' {
                     $Body = ConvertTo-GPUmatesJsonBytes -InputObject ([ordered]@{
@@ -143,22 +152,22 @@ try {
                 '/api/v1/metrics' {
                     try {
                         $Now = [DateTimeOffset]::UtcNow
-                        if ($null -eq $CachedSnapshot -or
+                        if ($null -eq $CachedBody -or
                             ($Now - $LastSampleAt).TotalSeconds -ge $SampleIntervalSeconds) {
-                            $CachedSnapshot = Get-GPUmatesTelemetrySnapshot `
+                            $Snapshot = Get-GPUmatesTelemetrySnapshot `
                                 -NodeName $NodeName `
                                 -NodeIP $AdvertisedIP `
                                 -Role $Role `
                                 -SampleIntervalSeconds $SampleIntervalSeconds `
                                 -NvidiaSmiPath $ResolvedNvidiaSmi
+                            $CachedBody = ConvertTo-GPUmatesJsonBytes -InputObject $Snapshot
                             $LastSampleAt = $Now
                         }
-                        $Body = ConvertTo-GPUmatesJsonBytes -InputObject $CachedSnapshot
                         Write-GPUmatesHttpResponse `
                             -Stream $Stream `
                             -StatusCode 200 `
                             -ReasonPhrase 'OK' `
-                            -Body $Body `
+                            -Body $CachedBody `
                             -HeadOnly:($Request.method -eq 'HEAD')
                     }
                     catch {

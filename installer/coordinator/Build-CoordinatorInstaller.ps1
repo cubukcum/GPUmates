@@ -9,12 +9,10 @@ $LauncherBuild = Join-Path $PSScriptRoot 'Build-CoordinatorLauncher.ps1'
 $InstallerSource = Join-Path $PSScriptRoot 'GPUmatesCoordinator.iss'
 $StaticIndex = Join-Path $ProjectRoot 'coordinator\static\index.html'
 $ControlSources = @(
-    (Join-Path $ProjectRoot 'dashboard\control\index.html'),
-    (Join-Path $ProjectRoot 'dashboard\control\main.tsx'),
-    (Join-Path $ProjectRoot 'dashboard\control\styles.css'),
+    (Get-ChildItem -LiteralPath (Join-Path $ProjectRoot 'dashboard\control') -Recurse -File | ForEach-Object FullName)
     (Join-Path $ProjectRoot 'dashboard\vite.control.config.ts')
 )
-& (Join-Path $ProjectRoot 'chat\Test-ChatUiBuild.ps1')
+& (Join-Path $ProjectRoot 'scripts\Test-ReleaseSecurity.ps1')
 
 & $LauncherBuild
 if ($LASTEXITCODE -ne 0) {
@@ -37,6 +35,7 @@ if ($IndexText -match '__GPUMATES_CONTROL_TOKEN__|gpumates-control-token') {
 
 $CompilerCandidates = @(
     (Join-Path $env:LOCALAPPDATA 'Programs\Inno Setup 6\ISCC.exe'),
+    (Join-Path $env:USERPROFILE 'AppData\Local\Programs\Inno Setup 6\ISCC.exe'),
     (Join-Path ${env:ProgramFiles(x86)} 'Inno Setup 6\ISCC.exe'),
     (Join-Path $env:ProgramFiles 'Inno Setup 6\ISCC.exe')
 )

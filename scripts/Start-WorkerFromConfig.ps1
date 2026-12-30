@@ -4,38 +4,27 @@ param([string]$ConfigPath)
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
-    $ConfigPath = Join-Path $env:ProgramData 'GPUmates\Worker\worker.json'
+Import-Module (Join-Path $PSScriptRoot 'GPUmates.Worker.psm1') -Force
+$Configuration = Get-GPUmatesWorkerConfiguration -ConfigPath $ConfigPath
+$Guard = New-GPUmatesWorkerGuard -WorkerIP $Configuration.workerIP -Port $Configuration.rpcPort
+if ($null -eq $Guard) {
+    Write-Host 'The RPC worker window is already open.'
+    exit 0
 }
-$ResolvedConfigPath = (Resolve-Path -LiteralPath $ConfigPath -ErrorAction Stop).Path
-$Configuration = Get-Content -LiteralPath $ResolvedConfigPath -Raw | ConvertFrom-Json -ErrorAction Stop
-if ($Configuration.schemaVersion -ne 1) {
-    throw 'Unsupported GPUmates worker configuration version.'
-}
-
-$CacheEnabled = $false
-$CacheProperty = $Configuration.PSObject.Properties['cacheEnabled']
-if ($null -ne $CacheProperty) {
-    if ($CacheProperty.Value -isnot [bool]) {
-        throw 'Invalid GPUmates worker configuration: cacheEnabled must be true or false.'
+try {
+    $Host.UI.RawUI.WindowTitle = "GPUmates | $($Configuration.nodeName) | RPC"
+    Write-Host "Node: $($Configuration.nodeName)"
+    Write-Host "Coordinator: $($Configuration.coordinatorIP)"
+    $WorkerArguments = @{
+        WorkerIP     = [Net.IPAddress]$Configuration.workerIP
+        CoordinatorIP = [Net.IPAddress]$Configuration.coordinatorIP
+        Port         = $Configuration.rpcPort
+        EnableCache  = $Configuration.cacheEnabled
+        DisableCache = -not $Configuration.cacheEnabled
     }
-    $CacheEnabled = [bool]$CacheProperty.Value
+    & (Join-Path $PSScriptRoot 'Start-Worker.ps1') @WorkerArguments
+    exit $LASTEXITCODE
 }
-
-Write-Host "Node: $($Configuration.nodeName)"
-Write-Host "Coordinator: $($Configuration.coordinatorIP)"
-Write-Host "RPC tensor caching: $(if ($CacheEnabled) { 'ENABLED' } else { 'disabled' })"
-
-$WorkerArguments = @{
-    WorkerIP = [System.Net.IPAddress]$Configuration.workerIP
-    Port     = [int]$Configuration.rpcPort
+finally {
+    $Guard.Dispose()
 }
-if ($CacheEnabled) {
-    $WorkerArguments.EnableCache = $true
-}
-else {
-    $WorkerArguments.DisableCache = $true
-}
-
-& (Join-Path $PSScriptRoot 'Start-Worker.ps1') @WorkerArguments
-exit $LASTEXITCODE

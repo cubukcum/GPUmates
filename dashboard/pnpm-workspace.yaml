@@ -2,3 +2,11 @@ allowBuilds:
   esbuild: true
   sharp: true
   workerd: true
+
+# Keep overrides scoped to affected ranges so compatible upgrades can proceed.
+overrides:
+  # drizzle-kit and its legacy loader pin older minor releases.
+  'esbuild@<0.28.1': 0.28.2
+  'fast-uri@>=3 <3.1.9': 3.1.9
+  'fflate@>=0.7 <0.7.5': 0.7.5
+  'terser@>=5 <5.51.3': 5.51.3
